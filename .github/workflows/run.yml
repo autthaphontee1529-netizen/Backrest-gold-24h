@@ -1,0 +1,32 @@
+name: Gold M15 Backtest Bot (24/7)
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-gold-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run BOS-LQ-GAP Sell Bot
+        run: node bot.js
+
+      - name: Commit updated data.json
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "Gold Backtest Bot"
+          git add data.json
+          git diff --staged --quiet || git commit -m "Update M15 gold backtest stats"
+          git push
