@@ -1,0 +1,2295 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#131722" />
+  <title>FreeView Pro — Real-Time Chart (UTC+7)</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- TradingView Lightweight Charts v4.2.0 -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            tvBg: '#131722',
+            tvPanel: '#1e222d',
+            tvBorder: '#2a2e39',
+            tvBlue: '#2962ff',
+            tvGreen: '#26a69a',
+            tvRed: '#ef5350',
+            tvText: '#d1d4dc',
+            tvMuted: '#787b86'
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* CORE STABILITY: Block Android WebView pull-to-refresh via CSS only */
+    html, body {
+      overscroll-behavior: none;
+      touch-action: none;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      box-sizing: border-box;
+      overflow: hidden;
+      background-color: #131722;
+      color: #d1d4dc;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Enable native smooth scroll strictly inside modals and horizontal toolbars */
+    .scroll-y {
+      touch-action: pan-y;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+    .scroll-x {
+      touch-action: pan-x;
+      overscroll-behavior-x: contain;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .safe-bottom {
+      padding-bottom: max(env(safe-area-inset-bottom, 0px), 6px);
+      box-sizing: border-box;
+    }
+
+    @keyframes pulseLive {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.78); }
+    }
+    .live-dot {
+      animation: pulseLive 1.35s ease-in-out infinite;
+    }
+
+    /* Draggable drawing anchor nodes (ONLY active when a drawing is selected) */
+    .draw-handle {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      border-radius: 9999px;
+      background: rgba(41, 98, 255, 0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: auto;
+      touch-action: none;
+      cursor: grab;
+      z-index: 25;
+    }
+    .draw-handle::after {
+      content: '';
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      background: #ffffff;
+      border: 2.5px solid #2962ff;
+      box-shadow: 0 1px 5px rgba(0, 0, 0, 0.75);
+    }
+    .draw-handle:active {
+      cursor: grabbing;
+      transform: scale(1.15);
+    }
+    .draw-handle.handle-tp::after { border-color: #26a69a; }
+    .draw-handle.handle-sl::after { border-color: #ef5350; }
+    .draw-handle.handle-entry::after { border-color: #f5b041; }
+  </style>
+</head>
+<body class="bg-tvBg text-tvText">
+
+  <!-- ===================================================================== -->
+  <!-- FULLSCREEN FLEXBOX SHELL (100dvh — Bottom Time Axis NEVER Clipped)    -->
+  <!-- ===================================================================== -->
+  <div id="app-shell" class="flex flex-col w-full h-[100dvh] bg-tvBg overflow-hidden safe-bottom">
+
+    <!-- SINGLE COMPACT TOP BAR (44px, flex-nowrap) -->
+    <header class="shrink-0 h-[44px] w-full bg-tvPanel border-b border-tvBorder px-2 flex flex-nowrap items-center justify-between gap-1.5 z-30">
+      <!-- Left: Symbol Selector (Default XAUUSD) -->
+      <button id="btn-symbol" type="button"
+        class="shrink-0 h-8 px-2.5 rounded-lg bg-tvBg hover:bg-tvBorder/70 active:scale-95 border border-tvBorder flex items-center gap-1.5 transition">
+        <span id="hdr-dot" class="w-2 h-2 rounded-full bg-tvGreen live-dot shrink-0"></span>
+        <span id="hdr-symbol" class="text-xs font-bold text-white tracking-tight">XAUUSD</span>
+        <span class="text-[10px] text-tvMuted leading-none">▾</span>
+      </button>
+
+      <!-- Middle: Timeframe Pills -->
+      <div id="tf-pills" class="flex-1 min-w-0 flex items-center justify-center gap-0.5 bg-tvBg p-0.5 rounded-lg border border-tvBorder overflow-x-auto scroll-x no-scrollbar"></div>
+
+      <!-- Right: Indicators (+) & Drawing Tools (✏️) -->
+      <div class="shrink-0 flex items-center gap-1.5">
+        <button id="btn-ind" type="button" title="อินดิเคเตอร์ & โค้ดเอง"
+          class="relative w-8 h-8 rounded-lg bg-tvBg hover:bg-tvBorder/70 active:scale-95 border border-tvBorder text-white text-lg font-bold flex items-center justify-center leading-none transition">
+          <span>+</span>
+          <span id="ind-dot" class="hidden absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-tvBlue text-[9px] font-bold text-white flex items-center justify-center">2</span>
+        </button>
+
+        <button id="btn-draw" type="button" title="เครื่องมือวาดกราฟ"
+          class="w-8 h-8 rounded-lg bg-tvBg hover:bg-tvBorder/70 active:scale-95 border border-tvBorder text-sm flex items-center justify-center transition">
+          ✏️
+        </button>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- MAIN CHART + OPTIONAL SYNCED OSCILLATOR AREA                        -->
+    <!-- =================================================================== -->
+    <main id="charts-area" class="relative flex-1 flex flex-col min-h-0 w-full overflow-hidden">
+
+      <!-- MAIN CHART PANE -->
+      <section id="main-pane" class="relative w-full h-full min-h-0 overflow-hidden">
+        <!-- Lightweight Charts Mount (100% Native Pan / Zoom / Scale) -->
+        <div id="main-chart" class="w-full h-full"></div>
+
+        <!-- DRAWING CANVAS OVERLAY (pointer-events: none unless actively placing a tool) -->
+        <canvas id="draw-canvas" class="absolute inset-0 w-full h-full z-10 pointer-events-none"></canvas>
+
+        <!-- DRAGGABLE DRAWING ANCHOR HANDLES -->
+        <div id="handles-layer" class="absolute inset-0 pointer-events-none z-20 overflow-hidden"></div>
+
+        <!-- TOP-LEFT REAL-TIME CLOCK & CANDLE TIME HUD (pointer-events: none) -->
+        <div id="live-hud" class="pointer-events-none absolute top-1.5 left-2 right-16 z-[25] flex flex-col gap-0.5" style="z-index: 25;">
+          <!-- Line 1: Live Pulsing Dot + Real-Time Thai Clock + Countdown -->
+          <div class="inline-flex items-center gap-1.5 w-fit px-2 py-0.5 rounded-md bg-tvBg/75 backdrop-blur-[2px] border border-tvBorder/50 font-mono text-[11px] leading-tight">
+            <span id="hud-dot" class="w-2 h-2 rounded-full bg-tvGreen live-dot shrink-0"></span>
+            <span id="hud-clock" class="text-white font-semibold">--:--:-- UTC+7</span>
+            <span class="text-tvBorder">|</span>
+            <span id="hud-countdown" class="text-amber-400 font-bold">⏳ --:--</span>
+          </div>
+
+          <!-- Line 2: Active / Hovered Candle Timestamp (Thai Time) + OHLC -->
+          <div class="inline-flex items-center flex-wrap gap-x-1.5 gap-y-0.5 w-fit max-w-full px-2 py-0.5 rounded-md bg-tvBg/75 backdrop-blur-[2px] border border-tvBorder/40 font-mono text-[10px] leading-tight">
+            <span id="hud-candle-time" class="text-[#38bdf8] font-bold whitespace-nowrap">--</span>
+            <span class="text-tvMuted">O <b id="hud-o" class="text-tvText">-</b></span>
+            <span class="text-tvMuted">H <b id="hud-h" class="text-tvText">-</b></span>
+            <span class="text-tvMuted">L <b id="hud-l" class="text-tvText">-</b></span>
+            <span class="text-tvMuted">C <b id="hud-c" class="text-tvText">-</b></span>
+          </div>
+
+          <!-- Line 3: Active Overlay Indicator Values -->
+          <div id="ind-legend" class="flex items-center flex-wrap gap-x-2 gap-y-0.5 px-1 font-mono text-[10px] leading-tight"></div>
+        </div>
+
+        <!-- TRADINGVIEW-STYLE RIGHT PRICE AXIS COUNTDOWN PILL -->
+        <div id="axis-countdown"
+          class="hidden pointer-events-none absolute right-0 z-[25] flex items-center justify-center font-mono text-[11px] font-bold text-white leading-none shadow-md"
+          style="z-index: 25; height: 18px; background-color: #26a69a; top: 50%; min-width: 56px; border-radius: 2px 0 0 2px;">
+          00:00
+        </div>
+
+        <!-- COMPACT FLOATING DRAWING TOOLBAR (Shown ONLY when ✏️ is active) -->
+        <div id="draw-toolbar"
+          class="hidden absolute bottom-8 left-1/2 -translate-x-1/2 z-30 max-w-[96%] bg-tvPanel/95 backdrop-blur-md border border-tvBorder rounded-2xl shadow-2xl px-2 py-1.5 flex items-center gap-1 overflow-x-auto scroll-x no-scrollbar">
+          <button type="button" data-tool="trendline" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvBg hover:bg-tvBorder text-xs font-semibold text-white flex items-center gap-1">╱ เทรนด์ไลน์</button>
+          <button type="button" data-tool="hline" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvBg hover:bg-tvBorder text-xs font-semibold text-white flex items-center gap-1">─ แนวนอน</button>
+          <button type="button" data-tool="ray" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvBg hover:bg-tvBorder text-xs font-semibold text-white flex items-center gap-1">↗ รังสี</button>
+          <button type="button" data-tool="rect" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvBg hover:bg-tvBorder text-xs font-semibold text-white flex items-center gap-1">▭ กล่อง</button>
+          <button type="button" data-tool="fib" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvBg hover:bg-tvBorder text-xs font-semibold text-amber-400 flex items-center gap-1">Fib</button>
+          <button type="button" data-tool="long" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvGreen/15 border border-tvGreen/40 text-xs font-bold text-tvGreen flex items-center gap-1">▲ Long</button>
+          <button type="button" data-tool="short" class="dt-btn shrink-0 h-8 px-2.5 rounded-xl bg-tvRed/15 border border-tvRed/40 text-xs font-bold text-tvRed flex items-center gap-1">▼ Short</button>
+          <span class="w-px h-5 bg-tvBorder shrink-0 mx-0.5"></span>
+          <button id="btn-magnet" type="button" title="แม่เหล็กดูดราคา OHLC" class="shrink-0 h-8 px-2.5 rounded-xl bg-tvBg border border-tvBorder text-xs font-bold text-tvMuted flex items-center gap-1">🧲</button>
+          <button id="btn-clear-draws" type="button" title="ลบเส้นทั้งหมด" class="shrink-0 h-8 px-2.5 rounded-xl bg-tvRed/15 text-xs font-bold text-tvRed">🗑️</button>
+          <button id="btn-close-drawbar" type="button" title="ปิดแถบวาด" class="shrink-0 h-8 px-2.5 rounded-xl bg-tvBg border border-tvBorder text-xs font-bold text-tvText">✕</button>
+        </div>
+
+        <!-- 2-STEP GUIDED DRAWING PROMPT PILL -->
+        <div id="draw-guide-pill"
+          class="hidden absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-tvBlue text-white shadow-xl border border-blue-400/50 text-xs font-semibold whitespace-nowrap">
+          <span id="draw-guide-text">แตะจุดที่ 1</span>
+          <button id="btn-cancel-draw" type="button" class="px-2 py-0.5 rounded-full bg-black/30 hover:bg-black/50 text-[11px] font-bold">ยกเลิก</button>
+        </div>
+
+        <!-- FLOATING STYLE BAR FOR SELECTED DRAWING -->
+        <div id="draw-edit-bar"
+          class="hidden absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-tvPanel/95 border border-tvBorder shadow-2xl max-w-[96%] overflow-x-auto no-scrollbar">
+          <div id="edit-colors" class="flex items-center gap-1.5 pr-2 border-r border-tvBorder shrink-0">
+            <button type="button" data-col="#2962ff" class="w-5 h-5 rounded-full border border-white/40" style="background:#2962ff"></button>
+            <button type="button" data-col="#ef5350" class="w-5 h-5 rounded-full border border-white/40" style="background:#ef5350"></button>
+            <button type="button" data-col="#26a69a" class="w-5 h-5 rounded-full border border-white/40" style="background:#26a69a"></button>
+            <button type="button" data-col="#f5b041" class="w-5 h-5 rounded-full border border-white/40" style="background:#f5b041"></button>
+            <button type="button" data-col="#ffffff" class="w-5 h-5 rounded-full border border-white/40" style="background:#ffffff"></button>
+          </div>
+          <button id="edit-width" type="button" class="h-6 px-2 rounded-md bg-tvBg border border-tvBorder text-[11px] font-mono font-bold text-white shrink-0">2px</button>
+          <button id="edit-delete" type="button" class="h-6 px-2.5 rounded-md bg-tvRed/20 border border-tvRed/50 text-xs font-bold text-tvRed shrink-0">ลบ</button>
+        </div>
+
+        <!-- FINGER-OFFSET TOOLTIP DURING PLACEMENT / HANDLE DRAG -->
+        <div id="draw-tooltip"
+          class="hidden pointer-events-none absolute z-30 px-2 py-1 rounded-lg bg-tvPanel/95 border border-tvBlue shadow-lg text-[10px] font-mono text-white whitespace-nowrap -translate-x-1/2">
+        </div>
+      </section>
+
+      <!-- SYNCED LOWER OSCILLATOR PANE (25% height when RSI / MACD / Custom Osc active) -->
+      <section id="osc-pane" class="hidden relative w-full border-t border-tvBorder bg-tvBg shrink-0">
+        <div id="osc-label" class="pointer-events-none absolute top-1 left-2 z-10 text-[10px] font-mono font-semibold text-tvMuted bg-tvBg/85 px-1.5 py-0.5 rounded">RSI 14</div>
+        <div id="osc-chart" class="w-full h-full"></div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 1: SYMBOL SEARCH (Gold 24/7, Crypto, US Stocks / NASDAQ)        -->
+  <!-- ===================================================================== -->
+  <div id="modal-symbol" class="hidden fixed inset-0 z-50 bg-tvBg flex flex-col">
+    <div class="shrink-0 p-3 bg-tvPanel border-b border-tvBorder flex items-center gap-2">
+      <input id="sym-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false"
+        placeholder="ค้นหา เช่น XAUUSD, BTCUSDT, NVDA, AAPL, TSLA..."
+        class="flex-1 h-10 px-3 rounded-xl bg-tvBg border border-tvBorder focus:border-tvBlue outline-none text-sm text-white placeholder-tvMuted" />
+      <button id="close-symbol" type="button" class="h-10 px-3.5 rounded-xl bg-tvBg border border-tvBorder text-xs font-semibold text-tvText">ปิด</button>
+    </div>
+
+    <div id="direct-load-box" class="hidden shrink-0 px-3 pt-2.5">
+      <button id="btn-direct-load" type="button" class="w-full py-2.5 px-3 rounded-xl bg-tvBlue/15 hover:bg-tvBlue/25 border border-tvBlue/60 flex items-center justify-between text-left transition">
+        <div>
+          <div class="text-xs font-bold text-white">เปิดกราฟ <span id="direct-ticker" class="text-tvBlue font-mono"></span></div>
+          <div class="text-[11px] text-tvMuted">โหลดราคาสดทันที</div>
+        </div>
+        <span class="text-xs font-bold text-tvBlue">เปิดเลย →</span>
+      </button>
+    </div>
+
+    <div id="sym-list" class="flex-1 overflow-y-auto scroll-y p-3 space-y-1.5"></div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MODAL 2: INDICATORS & CUSTOM SCRIPT (+ BUTTON)                        -->
+  <!-- ===================================================================== -->
+  <div id="modal-ind" class="hidden fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center">
+    <div class="w-full max-w-md bg-tvPanel border-t sm:border border-tvBorder rounded-t-2xl sm:rounded-2xl safe-bottom shadow-2xl max-h-[85dvh] flex flex-col overflow-hidden">
+      <!-- Modal Header + Tabs -->
+      <div class="shrink-0 px-4 pt-3 pb-2 border-b border-tvBorder flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 bg-tvBg p-1 rounded-xl border border-tvBorder">
+          <button id="tab-ind" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-tvBlue text-white transition">อินดิเคเตอร์</button>
+          <button id="tab-code" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold text-tvMuted hover:text-white transition">โค้ดเอง (&lt;/&gt;)</button>
+        </div>
+        <button id="close-ind" type="button" class="px-3 py-1.5 rounded-lg bg-tvBg border border-tvBorder text-xs font-semibold text-tvText">เสร็จสิ้น</button>
+      </div>
+
+      <!-- Tab 1: Built-in Indicators -->
+      <div id="pane-ind" class="flex-1 overflow-y-auto scroll-y p-3 space-y-2"></div>
+
+      <!-- Tab 2: Custom JS Script -->
+      <div id="pane-code" class="hidden flex-1 overflow-y-auto scroll-y p-3 space-y-3">
+        <div id="custom-list" class="space-y-1.5"></div>
+
+        <div class="p-3 rounded-xl bg-tvBg border border-tvBorder space-y-2.5">
+          <div class="flex items-center justify-between flex-wrap gap-1.5">
+            <span class="text-xs font-bold text-white">เขียนสูตร JavaScript</span>
+            <div class="flex gap-1.5">
+              <button type="button" data-tpl="emaCross" class="tpl-btn px-2 py-1 rounded-lg bg-tvPanel border border-tvBorder text-[10px] text-white">EMA 9/21</button>
+              <button type="button" data-tpl="rsiSig" class="tpl-btn px-2 py-1 rounded-lg bg-tvPanel border border-tvBorder text-[10px] text-white">RSI Signal</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <input id="custom-name" type="text" placeholder="ชื่อสคริปต์"
+              class="h-9 px-2.5 rounded-lg bg-tvPanel border border-tvBorder focus:border-tvBlue outline-none text-xs text-white" />
+            <select id="custom-mode" class="h-9 px-2 rounded-lg bg-tvPanel border border-tvBorder focus:border-tvBlue outline-none text-xs text-white">
+              <option value="overlay">ทับกราฟหลัก</option>
+              <option value="oscillator">หน้าต่างล่าง</option>
+            </select>
+          </div>
+
+          <textarea id="custom-code" rows="6" spellcheck="false"
+            class="w-full p-2.5 rounded-lg bg-tvPanel border border-tvBorder focus:border-tvBlue outline-none font-mono text-[11px] leading-relaxed text-[#e2e8f0]"
+            placeholder="const fast = ema(close, 9);&#10;plot(fast, '#26a69a', 'EMA 9');"></textarea>
+
+          <div class="text-[10px] font-mono text-tvMuted leading-relaxed">
+            ตัวแปร: open, high, low, close, volume | ฟังก์ชัน: ema, sma, rsi, stdev | วาด: plot(arr, color, name), mark(i, 'BUY'|'SELL', text)
+          </div>
+
+          <div id="custom-err" class="hidden p-2 rounded-lg bg-tvRed/15 border border-tvRed/50 text-xs text-tvRed"></div>
+
+          <button id="btn-save-script" type="button" class="w-full h-9 rounded-lg bg-tvBlue hover:bg-blue-600 text-xs font-bold text-white transition">
+            บันทึกและแสดงบนกราฟ
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION (Zero alert / confirm) -->
+  <div id="toast" class="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[100] opacity-0 transition-opacity duration-200 px-3.5 py-2 rounded-xl bg-tvPanel border border-tvBorder shadow-2xl text-xs font-semibold text-white max-w-[90vw] text-center"></div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION LOGIC                                                     -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      /* -------------------------------------------------------------------
+         1. WEBVIEW-SAFE THAI TIME ENGINE (Pure UTC+7 Arithmetic)
+         ------------------------------------------------------------------- */
+      const THAI_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+      const UTC7_SEC = 7 * 3600;
+
+      function pad2(n) {
+        return n < 10 ? '0' + n : String(n);
+      }
+
+      function getThaiParts(time) {
+        if (time == null) return null;
+        if (typeof time === 'object' && 'year' in time && 'month' in time && 'day' in time) {
+          return { y: time.year, m: time.month - 1, d: time.day, hh: 0, mm: 0, isDay: true };
+        }
+        const sec = Number(time);
+        if (!Number.isFinite(sec)) return null;
+        const dt = new Date((sec + UTC7_SEC) * 1000);
+        return {
+          y: dt.getUTCFullYear(),
+          m: dt.getUTCMonth(),
+          d: dt.getUTCDate(),
+          hh: dt.getUTCHours(),
+          mm: dt.getUTCMinutes(),
+          isDay: false
+        };
+      }
+
+      function formatTickMarkUTC7(time, tickMarkType) {
+        const p = getThaiParts(time);
+        if (!p) return '';
+        if (state.tf === '1d' || p.isDay) {
+          if (tickMarkType === 0) return `${pad2(p.d)}/${pad2(p.m + 1)}/${String(p.y).slice(-2)}`;
+          return `${p.d} ${THAI_MONTHS[p.m]}`;
+        }
+        if (p.hh === 0 && p.mm === 0) return `${p.d} ${THAI_MONTHS[p.m]}`;
+        return `${pad2(p.hh)}:${pad2(p.mm)}`;
+      }
+
+      function formatCandleTimeUTC7(time) {
+        const p = getThaiParts(time);
+        if (!p) return '--';
+        if (state.tf === '1d' || p.isDay) return `${p.d} ${THAI_MONTHS[p.m]} ${p.y}`;
+        return `${p.d} ${THAI_MONTHS[p.m]} ${pad2(p.hh)}:${pad2(p.mm)}`;
+      }
+
+      function formatNowThaiClock() {
+        const dt = new Date(Date.now() + UTC7_SEC * 1000);
+        return `${pad2(dt.getUTCHours())}:${pad2(dt.getUTCMinutes())}:${pad2(dt.getUTCSeconds())}`;
+      }
+
+      /* -------------------------------------------------------------------
+         2. CONSTANTS & PRESETS
+         ------------------------------------------------------------------- */
+      const TIMEFRAMES = [
+        { id: '1m',  label: '1m',  sec: 60,    binance: '1m',  yInt: '1m',  yRange: '2d'  },
+        { id: '5m',  label: '5m',  sec: 300,   binance: '5m',  yInt: '5m',  yRange: '5d'  },
+        { id: '15m', label: '15m', sec: 900,   binance: '15m', yInt: '15m', yRange: '5d'  },
+        { id: '1h',  label: '1h',  sec: 3600,  binance: '1h',  yInt: '60m', yRange: '1mo' },
+        { id: '4h',  label: '4h',  sec: 14400, binance: '4h',  yInt: '60m', yRange: '3mo', agg4h: true },
+        { id: '1d',  label: '1d',  sec: 86400, binance: '1d',  yInt: '1d',  yRange: '2y'  }
+      ];
+
+      const PRESET_SYMBOLS = [
+        { symbol: 'XAUUSD',  binance: 'PAXGUSDT', name: 'ทองคำ Spot 24 ชม. (PAXG)', exchange: 'GOLD 24/7' },
+        { symbol: 'BTCUSDT', binance: 'BTCUSDT',  name: 'Bitcoin / TetherUS',       exchange: 'BINANCE'   },
+        { symbol: 'ETHUSDT', binance: 'ETHUSDT',  name: 'Ethereum / TetherUS',      exchange: 'BINANCE'   },
+        { symbol: 'SOLUSDT', binance: 'SOLUSDT',  name: 'Solana / TetherUS',        exchange: 'BINANCE'   },
+        { symbol: 'BNBUSDT', binance: 'BNBUSDT',  name: 'BNB / TetherUS',           exchange: 'BINANCE'   },
+        { symbol: 'NVDA',    yahoo: 'NVDA',       name: 'NVIDIA Corporation',       exchange: 'NASDAQ'    },
+        { symbol: 'AAPL',    yahoo: 'AAPL',       name: 'Apple Inc.',               exchange: 'NASDAQ'    },
+        { symbol: 'TSLA',    yahoo: 'TSLA',       name: 'Tesla, Inc.',              exchange: 'NASDAQ'    },
+        { symbol: 'MSFT',    yahoo: 'MSFT',       name: 'Microsoft Corporation',    exchange: 'NASDAQ'    },
+        { symbol: 'QQQ',     yahoo: 'QQQ',        name: 'Invesco QQQ Trust ETF',    exchange: 'NASDAQ'    }
+      ];
+
+      const INDICATORS = [
+        { id: 'ema20',  name: 'EMA 20',                 type: 'overlay',    color: '#f5b041', desc: 'เส้นค่าเฉลี่ยเคลื่อนที่เร็ว 20 แท่ง' },
+        { id: 'ema50',  name: 'EMA 50',                 type: 'overlay',    color: '#2962ff', desc: 'เส้นแนวโน้มระยะกลาง 50 แท่ง' },
+        { id: 'ema200', name: 'EMA 200',                type: 'overlay',    color: '#ec4899', desc: 'เส้นแนวโน้มระยะยาว 200 แท่ง' },
+        { id: 'sma20',  name: 'SMA 20',                 type: 'overlay',    color: '#14b8a6', desc: 'เส้นค่าเฉลี่ยอย่างง่าย 20 แท่ง' },
+        { id: 'bb',     name: 'Bollinger Bands (20,2)', type: 'overlay',    color: '#60a5fa', desc: 'กรอบความผันผวนบน-กลาง-ล่าง' },
+        { id: 'vwap',   name: 'VWAP',                   type: 'overlay',    color: '#a855f7', desc: 'ราคาเฉลี่ยถ่วงน้ำหนักตาม Volume' },
+        { id: 'rsi',    name: 'RSI 14',                 type: 'oscillator', color: '#a855f7', desc: 'หน้าต่างแยกด้านล่าง — Overbought/Oversold' },
+        { id: 'macd',   name: 'MACD 12/26/9',           type: 'oscillator', color: '#2962ff', desc: 'หน้าต่างแยกด้านล่าง — โมเมนตัม' }
+      ];
+
+      const CUSTOM_TEMPLATES = {
+        emaCross: {
+          name: 'EMA 9/21 Buy-Sell',
+          mode: 'overlay',
+          code: `const fast = ema(close, 9);
+const slow = ema(close, 21);
+plot(fast, '#26a69a', 'EMA 9');
+plot(slow, '#ef5350', 'EMA 21');
+for (let i = 1; i < close.length; i++) {
+  if (fast[i-1] != null && slow[i-1] != null) {
+    if (fast[i-1] <= slow[i-1] && fast[i] > slow[i]) mark(i, 'BUY', 'BUY');
+    if (fast[i-1] >= slow[i-1] && fast[i] < slow[i]) mark(i, 'SELL', 'SELL');
+  }
+}`
+        },
+        rsiSig: {
+          name: 'RSI Oversold/Overbought',
+          mode: 'overlay',
+          code: `const r = rsi(close, 14);
+for (let i = 1; i < close.length; i++) {
+  if (r[i-1] != null && r[i] != null) {
+    if (r[i-1] < 30 && r[i] >= 30) mark(i, 'BUY', 'RSI↑30');
+    if (r[i-1] > 70 && r[i] <= 70) mark(i, 'SELL', 'RSI↓70');
+  }
+}`
+        }
+      };
+
+      const FIB_LEVELS = [
+        { lv: 0,     color: '#787b86' },
+        { lv: 0.236, color: '#ef5350' },
+        { lv: 0.382, color: '#f5b041' },
+        { lv: 0.5,   color: '#26a69a' },
+        { lv: 0.618, color: '#2962ff' },
+        { lv: 0.786, color: '#a855f7' },
+        { lv: 1,     color: '#787b86' }
+      ];
+
+      /* -------------------------------------------------------------------
+         3. STATE & LOCAL STORAGE
+         ------------------------------------------------------------------- */
+      function loadLS(key, fallback) {
+        try { const v = localStorage.getItem(key); return v !== null ? JSON.parse(v) : fallback; }
+        catch (_) { return fallback; }
+      }
+      function saveLS(key, val) {
+        try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+      }
+
+      const state = {
+        symbolObj: loadLS('fv_v4_sym', PRESET_SYMBOLS[0]), // Default: XAUUSD
+        tf: loadLS('fv_v4_tf', '1m'),                      // Default: 1m
+        activeInds: loadLS('fv_v4_inds', ['ema20', 'ema50']),
+        customScripts: loadLS('fv_v4_custom', []),
+        drawingsBySym: loadLS('fv_v4_draws', {}),
+        magnet: loadLS('fv_v4_magnet', false),
+        candles: [],
+        candleMap: new Map(),
+        isCrosshairActive: false,
+        drawBarOpen: false,
+        placingTool: null,
+        placingPoints: [],
+        pointerPreview: null,
+        selectedDrawId: null,
+        draggingHandle: null,
+        editingScriptId: null
+      };
+
+      function getTfObj() {
+        return TIMEFRAMES.find(t => t.id === state.tf) || TIMEFRAMES[0];
+      }
+
+      function getSymbolDrawings() {
+        const key = state.symbolObj.symbol;
+        if (!Array.isArray(state.drawingsBySym[key])) state.drawingsBySym[key] = [];
+        return state.drawingsBySym[key];
+      }
+
+      function saveDrawings() {
+        saveLS('fv_v4_draws', state.drawingsBySym);
+      }
+
+      /* -------------------------------------------------------------------
+         4. CHART SETUP (100% Native Touch Handling)
+         ------------------------------------------------------------------- */
+      let mainChart = null;
+      let candleSeries = null;
+      let overlaySeries = [];
+
+      let oscChart = null;
+      let oscSeries = [];
+      let isSyncing = false;
+
+      let activeWS = null;
+      let pollTimer = null;
+      let clockTimer = null;
+      let loadToken = 0;
+      let rafPending = false;
+      let lastIndUpdateMs = 0;
+
+      function createChartOptions(container, showTimeAxis) {
+        return {
+          width: container.clientWidth,
+          height: container.clientHeight,
+          layout: {
+            background: { type: 'solid', color: '#131722' },
+            textColor: '#d1d4dc',
+            fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            fontSize: 11
+          },
+          grid: {
+            vertLines: { color: '#1e222d' },
+            horzLines: { color: '#1e222d' }
+          },
+          localization: {
+            locale: 'th-TH',
+            timeFormatter: (time) => formatCandleTimeUTC7(time)
+          },
+          crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal,
+            vertLine: { color: '#64748b', width: 1, style: 2, labelVisible: true, labelBackgroundColor: '#2962ff' },
+            horzLine: { color: '#64748b', width: 1, style: 2, labelVisible: true, labelBackgroundColor: '#2962ff' }
+          },
+          rightPriceScale: {
+            borderColor: '#2a2e39',
+            autoScale: true
+          },
+          timeScale: {
+            visible: showTimeAxis,
+            timeVisible: true,
+            secondsVisible: false,
+            ticksVisible: true,
+            borderVisible: true,
+            minimumHeight: 28,
+            borderColor: '#2a2e39',
+            rightOffset: 8,
+            barSpacing: 8,
+            minBarSpacing: 0.5,
+            tickMarkFormatter: (time, tickMarkType) => formatTickMarkUTC7(time, tickMarkType)
+          }
+        };
+      }
+
+      function initCharts() {
+        const mainEl = document.getElementById('main-chart');
+        mainChart = LightweightCharts.createChart(mainEl, createChartOptions(mainEl, true));
+
+        candleSeries = mainChart.addCandlestickSeries({
+          upColor: '#26a69a',
+          downColor: '#ef5350',
+          wickUpColor: '#26a69a',
+          wickDownColor: '#ef5350',
+          borderVisible: false,
+          lastValueVisible: true,
+          priceLineVisible: true
+        });
+
+        // Keep right-axis countdown, drawings, and oscillator synced on pan/zoom
+        mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          scheduleOverlayRender();
+          if (isSyncing || !range || !oscChart) return;
+          isSyncing = true;
+          try { oscChart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+          isSyncing = false;
+        });
+
+        mainChart.timeScale().subscribeVisibleTimeRangeChange(() => {
+          scheduleOverlayRender();
+        });
+
+        // Crosshair hover/tap updates Line 2 of Top-Left HUD with exact candle Thai time & OHLC
+        mainChart.subscribeCrosshairMove((param) => {
+          if (!param || !param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+            state.isCrosshairActive = false;
+            if (state.candles.length) updateCandleHUD(state.candles[state.candles.length - 1]);
+            if (oscChart) { try { oscChart.clearCrosshairPosition(); } catch (_) {} }
+            return;
+          }
+          state.isCrosshairActive = true;
+          const bar = state.candleMap.get(param.time);
+          if (bar) updateCandleHUD(bar);
+
+          if (oscChart && oscSeries.length) {
+            try { oscChart.setCrosshairPosition(0, param.time, oscSeries[0]); } catch (_) {}
+          }
+        });
+
+        // Tap candle to update HUD time & OHLC, or select existing drawing
+        mainChart.subscribeClick((param) => {
+          if (state.placingTool || state.draggingHandle) return;
+          if (param && param.time) {
+            const bar = state.candleMap.get(param.time);
+            if (bar) updateCandleHUD(bar);
+          }
+          if (!param || !param.point) {
+            selectDrawing(null);
+            return;
+          }
+          const hit = hitTestDrawings(param.point.x, param.point.y);
+          selectDrawing(hit ? hit.id : null);
+        });
+
+        const ro = new ResizeObserver(() => resizeCharts());
+        ro.observe(document.getElementById('charts-area'));
+        window.addEventListener('resize', resizeCharts);
+      }
+
+      function ensureOscChart() {
+        if (oscChart) return;
+        const oscEl = document.getElementById('osc-chart');
+        oscChart = LightweightCharts.createChart(oscEl, createChartOptions(oscEl, true));
+
+        oscChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (isSyncing || !range || !mainChart) return;
+          isSyncing = true;
+          try { mainChart.timeScale().setVisibleLogicalRange(range); } catch (_) {}
+          isSyncing = false;
+          scheduleOverlayRender();
+        });
+
+        oscChart.subscribeCrosshairMove((param) => {
+          if (!param || !param.time) {
+            state.isCrosshairActive = false;
+            if (state.candles.length) updateCandleHUD(state.candles[state.candles.length - 1]);
+            return;
+          }
+          state.isCrosshairActive = true;
+          const bar = state.candleMap.get(param.time);
+          if (bar) updateCandleHUD(bar);
+        });
+      }
+
+      function resizeCharts() {
+        const mainPane = document.getElementById('main-pane');
+        const oscPane = document.getElementById('osc-pane');
+        if (mainChart && mainPane.clientWidth > 0 && mainPane.clientHeight > 0) {
+          mainChart.applyOptions({ width: mainPane.clientWidth, height: mainPane.clientHeight });
+          syncCanvasSize();
+        }
+        if (oscChart && !oscPane.classList.contains('hidden') && oscPane.clientWidth > 0 && oscPane.clientHeight > 0) {
+          oscChart.applyOptions({ width: oscPane.clientWidth, height: oscPane.clientHeight });
+        }
+        scheduleOverlayRender();
+      }
+
+      /* -------------------------------------------------------------------
+         5. REAL-TIME CLOCK, CANDLE HUD & RIGHT-AXIS COUNTDOWN PILL
+         ------------------------------------------------------------------- */
+      function formatPrice(n) {
+        if (n == null || isNaN(n)) return '-';
+        if (n < 2) return n.toFixed(4);
+        if (n < 10) return n.toFixed(3);
+        return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+
+      function updateCandleHUD(bar) {
+        if (!bar) return;
+        const isUp = bar.close >= bar.open;
+        const col = isUp ? '#26a69a' : '#ef5350';
+
+        document.getElementById('hud-candle-time').textContent = formatCandleTimeUTC7(bar.time);
+        const oEl = document.getElementById('hud-o');
+        const hEl = document.getElementById('hud-h');
+        const lEl = document.getElementById('hud-l');
+        const cEl = document.getElementById('hud-c');
+
+        oEl.textContent = formatPrice(bar.open);
+        hEl.textContent = formatPrice(bar.high);
+        lEl.textContent = formatPrice(bar.low);
+        cEl.textContent = formatPrice(bar.close);
+
+        oEl.style.color = col;
+        hEl.style.color = col;
+        lEl.style.color = col;
+        cEl.style.color = col;
+      }
+
+      function getCountdownText() {
+        const sec = getTfObj().sec;
+        const rem = sec - (Math.floor(Date.now() / 1000) % sec);
+        const h = Math.floor(rem / 3600);
+        const m = Math.floor((rem % 3600) / 60);
+        const s = rem % 60;
+        return sec >= 14400 ? `${pad2(h)}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+      }
+
+      function getPriceAxisWidth() {
+        try { return mainChart.priceScale('right').width() || 58; } catch (_) { return 58; }
+      }
+
+      function getPlotDimensions() {
+        const pane = document.getElementById('main-pane');
+        const rightW = getPriceAxisWidth();
+        const oscVisible = !document.getElementById('osc-pane').classList.contains('hidden');
+        const bottomAxisH = oscVisible ? 2 : 26;
+        return {
+          w: pane.clientWidth,
+          h: pane.clientHeight,
+          plotW: Math.max(0, pane.clientWidth - rightW),
+          plotH: Math.max(0, pane.clientHeight - bottomAxisH),
+          rightW
+        };
+      }
+
+      function updateAxisCountdownPill() {
+        const pill = document.getElementById('axis-countdown');
+        if (!state.candles.length || !candleSeries) {
+          pill.classList.add('hidden');
+          return;
+        }
+        const last = state.candles[state.candles.length - 1];
+        const y = candleSeries.priceToCoordinate(last.close);
+        const { plotH, rightW } = getPlotDimensions();
+
+        if (y === null || !Number.isFinite(y) || plotH <= 24) {
+          pill.classList.add('hidden');
+          return;
+        }
+
+        // Place countdown pill directly beneath the live price badge, clamped within pane height
+        const rawTop = y + 9;
+        const clampedTop = Math.max(2, Math.min(plotH - 20, rawTop));
+        const isUp = last.close >= last.open;
+
+        pill.style.backgroundColor = isUp ? '#26a69a' : '#ef5350';
+        pill.style.top = clampedTop + 'px';
+        pill.style.width = Math.max(56, rightW) + 'px';
+        pill.textContent = getCountdownText();
+        pill.classList.remove('hidden');
+      }
+
+      function startLiveClock() {
+        if (clockTimer) clearInterval(clockTimer);
+        const hudClock = document.getElementById('hud-clock');
+        const hudCd = document.getElementById('hud-countdown');
+
+        function tick() {
+          const cd = getCountdownText();
+          hudClock.textContent = formatNowThaiClock() + ' UTC+7';
+          hudCd.textContent = '⏳ ' + cd;
+          updateAxisCountdownPill();
+        }
+        tick();
+        clockTimer = setInterval(tick, 1000);
+      }
+
+      /* -------------------------------------------------------------------
+         6. REAL-TIME DATA ENGINE (Binance WS + REST Fallback + Yahoo Proxy)
+         ------------------------------------------------------------------- */
+      function normalizeSymbol(rawInput) {
+        const clean = rawInput.trim().toUpperCase();
+        const preset = PRESET_SYMBOLS.find(s => s.symbol === clean);
+        if (preset) return preset;
+
+        if (clean === 'XAUUSD' || clean === 'GOLD') {
+          return PRESET_SYMBOLS[0];
+        }
+        // Auto-normalize *USD crypto pairs like BTCUSD -> BTCUSDT
+        const cryptoBases = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'DOT', 'MATIC', 'LINK', 'LTC'];
+        if (clean.endsWith('USDT')) {
+          return { symbol: clean, binance: clean, name: clean, exchange: 'BINANCE' };
+        }
+        if (clean.endsWith('USD') && cryptoBases.includes(clean.slice(0, -3))) {
+          const usdt = clean + 'T';
+          return { symbol: usdt, binance: usdt, name: usdt, exchange: 'BINANCE' };
+        }
+        return { symbol: clean, yahoo: clean, name: clean, exchange: 'NASDAQ/US' };
+      }
+
+      function isBinanceAsset(symObj) {
+        return Boolean(symObj.binance || symObj.symbol === 'XAUUSD' || symObj.symbol.endsWith('USDT'));
+      }
+
+      function getBinanceSymbol(symObj) {
+        if (symObj.binance) return symObj.binance;
+        if (symObj.symbol === 'XAUUSD') return 'PAXGUSDT';
+        return symObj.symbol;
+      }
+
+      function stopStreams() {
+        if (activeWS) { try { activeWS.close(); } catch (_) {} activeWS = null; }
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      }
+
+      function setLiveDot(status) {
+        const cls = status === 'live'
+          ? 'w-2 h-2 rounded-full bg-tvGreen live-dot shrink-0'
+          : status === 'loading'
+            ? 'w-2 h-2 rounded-full bg-amber-400 live-dot shrink-0'
+            : 'w-2 h-2 rounded-full bg-tvRed shrink-0';
+        document.getElementById('hdr-dot').className = cls;
+        document.getElementById('hud-dot').className = cls;
+      }
+
+      async function fetchBinanceKlines(binSym, tfObj, limit = 500) {
+        const q = `symbol=${encodeURIComponent(binSym)}&interval=${tfObj.binance}&limit=${limit}`;
+        const urls = [
+          `https://data-api.binance.vision/api/v3/klines?${q}`,
+          `https://api.binance.com/api/v3/klines?${q}`
+        ];
+        const raw = await Promise.any(urls.map(async (u) => {
+          const res = await fetch(u);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        }));
+        return raw.map(k => ({
+          time: Math.floor(k[0] / 1000),
+          open: parseFloat(k[1]),
+          high: parseFloat(k[2]),
+          low: parseFloat(k[3]),
+          close: parseFloat(k[4]),
+          volume: parseFloat(k[5])
+        }));
+      }
+
+      function aggregate4H(candles) {
+        const map = new Map();
+        for (const c of candles) {
+          const bt = Math.floor(c.time / 14400) * 14400;
+          if (!map.has(bt)) map.set(bt, { ...c, time: bt });
+          else {
+            const b = map.get(bt);
+            if (c.high > b.high) b.high = c.high;
+            if (c.low < b.low) b.low = c.low;
+            b.close = c.close;
+            b.volume += c.volume;
+          }
+        }
+        return Array.from(map.values()).sort((a, b) => a.time - b.time);
+      }
+
+      async function fetchYahooKlines(yahooSym, tfObj) {
+        const target = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=${tfObj.yInt}&range=${tfObj.yRange}`;
+        const proxies = [
+          'https://corsproxy.io/?' + encodeURIComponent(target),
+          'https://api.allorigins.win/raw?url=' + encodeURIComponent(target),
+          'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(target)
+        ];
+        const json = await Promise.any(proxies.map(async (u) => {
+          const res = await fetch(u);
+          if (!res.ok) throw new Error('Proxy failed');
+          return JSON.parse(await res.text());
+        }));
+        const result = json && json.chart && json.chart.result && json.chart.result[0];
+        if (!result || !result.timestamp) throw new Error('No Yahoo data');
+
+        const ts = result.timestamp;
+        const q = result.indicators.quote[0];
+        const map = new Map();
+        for (let i = 0; i < ts.length; i++) {
+          const o = q.open[i], h = q.high[i], l = q.low[i], c = q.close[i];
+          if (o == null || h == null || l == null || c == null) continue;
+          map.set(ts[i], { time: ts[i], open: +o, high: +h, low: +l, close: +c, volume: +(q.volume[i] || 0) });
+        }
+        let arr = Array.from(map.values()).sort((a, b) => a.time - b.time);
+        if (tfObj.agg4h) arr = aggregate4H(arr);
+        if (!arr.length) throw new Error('Empty data');
+        return arr;
+      }
+
+      function applyLiveBar(bar) {
+        if (!state.candles.length) return;
+        const lastIdx = state.candles.length - 1;
+        const last = state.candles[lastIdx];
+        let isNewBar = false;
+
+        if (bar.time === last.time) {
+          state.candles[lastIdx] = bar;
+          state.candleMap.set(bar.time, bar);
+          candleSeries.update(bar);
+        } else if (bar.time > last.time) {
+          isNewBar = true;
+          state.candles.push(bar);
+          state.candleMap.set(bar.time, bar);
+          candleSeries.update(bar);
+        }
+
+        if (!state.isCrosshairActive) updateCandleHUD(bar);
+        updateAxisCountdownPill();
+
+        // Refresh indicators on new bar close or throttled every 3s for smooth 60fps
+        const now = Date.now();
+        if (isNewBar || now - lastIndUpdateMs > 3000) {
+          lastIndUpdateMs = now;
+          updateIndicatorsIncremental();
+        }
+      }
+
+      function startBinanceFallbackPoller(binSym, tfObj, token) {
+        if (pollTimer) clearInterval(pollTimer);
+        setLiveDot('live');
+        pollTimer = setInterval(async () => {
+          if (token !== loadToken) return;
+          try {
+            const latest = await fetchBinanceKlines(binSym, tfObj, 2);
+            if (token === loadToken && latest.length) applyLiveBar(latest[latest.length - 1]);
+          } catch (_) {}
+        }, 2000);
+      }
+
+      function startBinanceWS(binSym, tfObj, token) {
+        stopStreams();
+        const wsUrl = `wss://stream.binance.com:9443/ws/${binSym.toLowerCase()}@kline_${tfObj.binance}`;
+        try {
+          activeWS = new WebSocket(wsUrl);
+          activeWS.onopen = () => {
+            if (token !== loadToken) { activeWS.close(); return; }
+            setLiveDot('live');
+          };
+          activeWS.onmessage = (evt) => {
+            if (token !== loadToken) return;
+            try {
+              const msg = JSON.parse(evt.data);
+              if (!msg || !msg.k) return;
+              const k = msg.k;
+              applyLiveBar({
+                time: Math.floor(k.t / 1000),
+                open: parseFloat(k.o),
+                high: parseFloat(k.h),
+                low: parseFloat(k.l),
+                close: parseFloat(k.c),
+                volume: parseFloat(k.v)
+              });
+            } catch (_) {}
+          };
+          activeWS.onclose = () => {
+            if (token === loadToken) startBinanceFallbackPoller(binSym, tfObj, token);
+          };
+          activeWS.onerror = () => {
+            if (token === loadToken) startBinanceFallbackPoller(binSym, tfObj, token);
+          };
+        } catch (_) {
+          startBinanceFallbackPoller(binSym, tfObj, token);
+        }
+      }
+
+      function startYahooPoller(yahooSym, tfObj, token) {
+        stopStreams();
+        setLiveDot('live');
+        pollTimer = setInterval(async () => {
+          if (token !== loadToken) return;
+          try {
+            const fresh = await fetchYahooKlines(yahooSym, tfObj);
+            if (token === loadToken && fresh.length) applyLiveBar(fresh[fresh.length - 1]);
+          } catch (_) {}
+        }, 5000);
+      }
+
+      async function loadMarketData() {
+        const token = ++loadToken;
+        stopStreams();
+        cancelDrawingTool();
+        selectDrawing(null);
+
+        const symObj = state.symbolObj;
+        const tfObj = getTfObj();
+
+        document.getElementById('hdr-symbol').textContent = symObj.symbol;
+        renderTfPills();
+        setLiveDot('loading');
+
+        try {
+          const candles = isBinanceAsset(symObj)
+            ? await fetchBinanceKlines(getBinanceSymbol(symObj), tfObj, 500)
+            : await fetchYahooKlines(symObj.yahoo || symObj.symbol, tfObj);
+
+          if (token !== loadToken) return;
+          state.candles = candles;
+          state.candleMap = new Map(candles.map(c => [c.time, c]));
+
+          const lastBar = candles[candles.length - 1];
+          const prec = lastBar.close < 2 ? 4 : lastBar.close < 10 ? 3 : 2;
+          candleSeries.applyOptions({
+            priceFormat: { type: 'price', precision: prec, minMove: 1 / Math.pow(10, prec) }
+          });
+
+          mainChart.applyOptions({
+            localization: { timeFormatter: (time) => formatCandleTimeUTC7(time) },
+            timeScale: { tickMarkFormatter: (time, tickMarkType) => formatTickMarkUTC7(time, tickMarkType) }
+          });
+
+          candleSeries.setData(candles);
+          updateCandleHUD(lastBar);
+          renderIndicators();
+
+          const total = candles.length;
+          mainChart.priceScale('right').applyOptions({ autoScale: true });
+          mainChart.timeScale().setVisibleLogicalRange({ from: Math.max(0, total - 75), to: total + 8 });
+
+          if (isBinanceAsset(symObj)) {
+            startBinanceWS(getBinanceSymbol(symObj), tfObj, token);
+          } else {
+            startYahooPoller(symObj.yahoo || symObj.symbol, tfObj, token);
+          }
+
+          scheduleOverlayRender();
+        } catch (_) {
+          if (token !== loadToken) return;
+          setLiveDot('offline');
+          showToast('ไม่สามารถโหลดข้อมูล ' + symObj.symbol + ' ได้');
+        }
+      }
+
+      /* -------------------------------------------------------------------
+         7. INDICATORS & CUSTOM JS SCRIPT ENGINE
+         ------------------------------------------------------------------- */
+      function calcSMA(arr, len) {
+        const out = new Array(arr.length).fill(null);
+        let sum = 0, valid = 0;
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] != null && !isNaN(arr[i])) { sum += arr[i]; valid++; }
+          if (i >= len && arr[i - len] != null && !isNaN(arr[i - len])) { sum -= arr[i - len]; valid--; }
+          if (i >= len - 1 && valid === len) out[i] = sum / len;
+        }
+        return out;
+      }
+
+      function calcEMA(arr, len) {
+        const out = new Array(arr.length).fill(null);
+        const k = 2 / (len + 1);
+        let ema = null, sum = 0, count = 0;
+        for (let i = 0; i < arr.length; i++) {
+          const v = arr[i];
+          if (v == null || isNaN(v)) continue;
+          if (ema === null) {
+            sum += v; count++;
+            if (count === len) { ema = sum / len; out[i] = ema; }
+          } else {
+            ema = v * k + ema * (1 - k);
+            out[i] = ema;
+          }
+        }
+        return out;
+      }
+
+      function calcStdev(arr, len) {
+        const sma = calcSMA(arr, len);
+        const out = new Array(arr.length).fill(null);
+        for (let i = len - 1; i < arr.length; i++) {
+          if (sma[i] === null) continue;
+          let sq = 0;
+          for (let j = i - len + 1; j <= i; j++) { const d = arr[j] - sma[i]; sq += d * d; }
+          out[i] = Math.sqrt(sq / len);
+        }
+        return out;
+      }
+
+      function calcVWAP(candles) {
+        const out = new Array(candles.length);
+        let cpv = 0, cv = 0;
+        for (let i = 0; i < candles.length; i++) {
+          const tp = (candles[i].high + candles[i].low + candles[i].close) / 3;
+          const v = candles[i].volume || 1;
+          cpv += tp * v; cv += v;
+          out[i] = cv > 0 ? cpv / cv : tp;
+        }
+        return out;
+      }
+
+      function calcRSI(arr, len = 14) {
+        const out = new Array(arr.length).fill(null);
+        if (arr.length <= len) return out;
+        let g = 0, l = 0;
+        for (let i = 1; i <= len; i++) {
+          const d = arr[i] - arr[i - 1];
+          if (d >= 0) g += d; else l -= d;
+        }
+        let ag = g / len, al = l / len;
+        out[len] = al === 0 ? 100 : 100 - (100 / (1 + ag / al));
+        for (let i = len + 1; i < arr.length; i++) {
+          const d = arr[i] - arr[i - 1];
+          ag = (ag * (len - 1) + (d > 0 ? d : 0)) / len;
+          al = (al * (len - 1) + (d < 0 ? -d : 0)) / len;
+          out[i] = al === 0 ? 100 : 100 - (100 / (1 + ag / al));
+        }
+        return out;
+      }
+
+      function toLineData(candles, vals) {
+        const res = [];
+        for (let i = 0; i < candles.length; i++) {
+          if (vals[i] != null && Number.isFinite(vals[i])) {
+            res.push({ time: candles[i].time, value: vals[i] });
+          }
+        }
+        return res;
+      }
+
+      function executeCustomScript(script, candles) {
+        const open = candles.map(c => c.open);
+        const high = candles.map(c => c.high);
+        const low = candles.map(c => c.low);
+        const close = candles.map(c => c.close);
+        const volume = candles.map(c => c.volume);
+        const time = candles.map(c => c.time);
+        const plots = [];
+        const markers = [];
+
+        const plot = (values, color = '#2962ff', title = script.name) => {
+          if (Array.isArray(values)) plots.push({ values, color, title });
+        };
+        const mark = (idx, side = 'BUY', text = '') => {
+          if (idx >= 0 && idx < candles.length) {
+            const isBuy = String(side).toUpperCase() === 'BUY';
+            markers.push({
+              time: candles[idx].time,
+              position: isBuy ? 'belowBar' : 'aboveBar',
+              color: isBuy ? '#26a69a' : '#ef5350',
+              shape: isBuy ? 'arrowUp' : 'arrowDown',
+              text: text || (isBuy ? 'BUY' : 'SELL')
+            });
+          }
+        };
+
+        const fn = new Function('open', 'high', 'low', 'close', 'volume', 'time', 'ema', 'sma', 'rsi', 'stdev', 'plot', 'mark', script.code);
+        fn(open, high, low, close, volume, time, calcEMA, calcSMA, calcRSI, calcStdev, plot, mark);
+        return { plots, markers };
+      }
+
+      function updateIndicatorsIncremental() {
+        if (!state.candles.length) return;
+        const candles = state.candles;
+        const close = candles.map(c => c.close);
+        const lastTime = candles[candles.length - 1].time;
+
+        overlaySeries.forEach(item => {
+          if (!item.calcFn) return;
+          const vals = item.calcFn(close, candles);
+          const v = vals[vals.length - 1];
+          if (v != null && Number.isFinite(v)) {
+            try { item.series.update({ time: lastTime, value: v }); } catch (_) {}
+          }
+        });
+      }
+
+      function renderIndicators() {
+        overlaySeries.forEach(item => { try { mainChart.removeSeries(item.series); } catch (_) {} });
+        overlaySeries = [];
+
+        if (oscChart) {
+          oscSeries.forEach(s => { try { oscChart.removeSeries(s); } catch (_) {} });
+          oscSeries = [];
+        }
+
+        const candles = state.candles;
+        if (!candles.length) return;
+        const close = candles.map(c => c.close);
+        const legendHtml = [];
+        let allMarkers = [];
+
+        function addMainLine(vals, color, title, lw = 1.5, style = 0, calcFn = null) {
+          const s = mainChart.addLineSeries({
+            color, lineWidth: lw, lineStyle: style,
+            priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+          });
+          const data = toLineData(candles, vals);
+          s.setData(data);
+          overlaySeries.push({ series: s, calcFn });
+          if (title && data.length) {
+            legendHtml.push(`<span style="color:${color}">${escapeHTML(title)} ${formatPrice(data[data.length - 1].value)}</span>`);
+          }
+        }
+
+        if (state.activeInds.includes('ema20'))  addMainLine(calcEMA(close, 20),  '#f5b041', 'EMA20', 1.6, 0, (c) => calcEMA(c, 20));
+        if (state.activeInds.includes('ema50'))  addMainLine(calcEMA(close, 50),  '#2962ff', 'EMA50', 1.6, 0, (c) => calcEMA(c, 50));
+        if (state.activeInds.includes('ema200')) addMainLine(calcEMA(close, 200), '#ec4899', 'EMA200', 2, 0, (c) => calcEMA(c, 200));
+        if (state.activeInds.includes('sma20'))  addMainLine(calcSMA(close, 20),  '#14b8a6', 'SMA20', 1.5, 0, (c) => calcSMA(c, 20));
+        if (state.activeInds.includes('vwap'))   addMainLine(calcVWAP(candles),   '#a855f7', 'VWAP', 1.5, 0, (_, k) => calcVWAP(k));
+        if (state.activeInds.includes('bb')) {
+          const mid = calcSMA(close, 20);
+          const sd = calcStdev(close, 20);
+          addMainLine(mid.map((m, i) => m != null && sd[i] != null ? m + 2 * sd[i] : null), '#60a5fa', 'BB(20)', 1);
+          addMainLine(mid, '#94a3b8', '', 1, 2);
+          addMainLine(mid.map((m, i) => m != null && sd[i] != null ? m - 2 * sd[i] : null), '#60a5fa', '', 1);
+        }
+
+        state.customScripts.filter(c => c.enabled && c.mode === 'overlay').forEach(sc => {
+          try {
+            const res = executeCustomScript(sc, candles);
+            res.plots.forEach(p => addMainLine(p.values, p.color, p.title));
+            if (res.markers.length) allMarkers = allMarkers.concat(res.markers);
+          } catch (_) {}
+        });
+
+        allMarkers.sort((a, b) => a.time - b.time);
+        try { candleSeries.setMarkers(allMarkers); } catch (_) {}
+
+        document.getElementById('ind-legend').innerHTML = legendHtml.join('');
+
+        // Synced Lower Oscillator Pane (25% height)
+        const hasRsi = state.activeInds.includes('rsi');
+        const hasMacd = state.activeInds.includes('macd');
+        const customOscs = state.customScripts.filter(c => c.enabled && c.mode === 'oscillator');
+        const needOsc = hasRsi || hasMacd || customOscs.length > 0;
+
+        const mainPane = document.getElementById('main-pane');
+        const oscPane = document.getElementById('osc-pane');
+
+        if (!needOsc) {
+          oscPane.classList.add('hidden');
+          mainPane.style.height = '100%';
+          oscPane.style.height = '0%';
+          mainChart.applyOptions({
+            timeScale: {
+              visible: true,
+              timeVisible: true,
+              tickMarkFormatter: (time, tickMarkType) => formatTickMarkUTC7(time, tickMarkType)
+            }
+          });
+        } else {
+          mainPane.style.height = '75%';
+          oscPane.style.height = '25%';
+          oscPane.classList.remove('hidden');
+          ensureOscChart();
+
+          mainChart.applyOptions({ timeScale: { visible: false } });
+          oscChart.applyOptions({
+            timeScale: {
+              visible: true,
+              timeVisible: true,
+              tickMarkFormatter: (time, tickMarkType) => formatTickMarkUTC7(time, tickMarkType)
+            },
+            localization: { timeFormatter: (time) => formatCandleTimeUTC7(time) }
+          });
+
+          const oscTitles = [];
+          if (hasRsi) {
+            oscTitles.push('RSI 14');
+            const s = oscChart.addLineSeries({ color: '#a855f7', lineWidth: 1.8, priceLineVisible: false });
+            s.setData(toLineData(candles, calcRSI(close, 14)));
+            s.createPriceLine({ price: 70, color: '#ef5350', lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
+            s.createPriceLine({ price: 30, color: '#26a69a', lineWidth: 1, lineStyle: 2, axisLabelVisible: true });
+            oscSeries.push(s);
+          }
+          if (hasMacd) {
+            oscTitles.push('MACD 12/26/9');
+            const e12 = calcEMA(close, 12), e26 = calcEMA(close, 26);
+            const macd = e12.map((v, i) => v != null && e26[i] != null ? v - e26[i] : null);
+            const sig = calcEMA(macd, 9);
+            const hist = oscChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+            const hData = [];
+            for (let i = 0; i < candles.length; i++) {
+              if (macd[i] != null && sig[i] != null) {
+                const hv = macd[i] - sig[i];
+                hData.push({ time: candles[i].time, value: hv, color: hv >= 0 ? 'rgba(38,166,154,0.55)' : 'rgba(239,83,80,0.55)' });
+              }
+            }
+            hist.setData(hData);
+            const ms = oscChart.addLineSeries({ color: '#2962ff', lineWidth: 1.5, priceLineVisible: false });
+            const ss = oscChart.addLineSeries({ color: '#f5b041', lineWidth: 1.5, priceLineVisible: false });
+            ms.setData(toLineData(candles, macd));
+            ss.setData(toLineData(candles, sig));
+            oscSeries.push(hist, ms, ss);
+          }
+          customOscs.forEach(sc => {
+            try {
+              oscTitles.push(sc.name);
+              const res = executeCustomScript(sc, candles);
+              res.plots.forEach(p => {
+                const s = oscChart.addLineSeries({ color: p.color, lineWidth: 1.6, priceLineVisible: false });
+                s.setData(toLineData(candles, p.values));
+                oscSeries.push(s);
+              });
+            } catch (_) {}
+          });
+
+          document.getElementById('osc-label').textContent = oscTitles.join(' • ');
+        }
+
+        const totalActive = state.activeInds.length + state.customScripts.filter(c => c.enabled).length;
+        const dot = document.getElementById('ind-dot');
+        dot.textContent = totalActive;
+        dot.classList.toggle('hidden', totalActive === 0);
+
+        requestAnimationFrame(() => {
+          resizeCharts();
+          if (needOsc && oscChart) {
+            const r = mainChart.timeScale().getVisibleLogicalRange();
+            if (r) {
+              isSyncing = true;
+              try { oscChart.timeScale().setVisibleLogicalRange(r); } catch (_) {}
+              isSyncing = false;
+            }
+          }
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         8. DRAWING TOOLS ENGINE (Zero-Conflict Canvas + Draggable Handles)
+         ------------------------------------------------------------------- */
+      const drawCanvas = document.getElementById('draw-canvas');
+      const drawCtx = drawCanvas.getContext('2d');
+      const handlesLayer = document.getElementById('handles-layer');
+
+      function timeToX(unixSec) {
+        if (!mainChart || !state.candles.length) return null;
+        const ts = mainChart.timeScale();
+        const direct = ts.timeToCoordinate(unixSec);
+        if (direct !== null && Number.isFinite(direct)) return direct;
+        const lastIdx = state.candles.length - 1;
+        const lastTime = state.candles[lastIdx].time;
+        const logical = lastIdx + (unixSec - lastTime) / getTfObj().sec;
+        const coord = ts.logicalToCoordinate(logical);
+        return (coord !== null && Number.isFinite(coord)) ? coord : null;
+      }
+
+      function xToTime(x) {
+        if (!mainChart || !state.candles.length) return null;
+        const ts = mainChart.timeScale();
+        const direct = ts.coordinateToTime(x);
+        if (direct !== null && typeof direct === 'number') return direct;
+        const logical = ts.coordinateToLogical(x);
+        if (logical === null || !Number.isFinite(logical)) return null;
+        const lastIdx = state.candles.length - 1;
+        const lastTime = state.candles[lastIdx].time;
+        return Math.round(lastTime + (logical - lastIdx) * getTfObj().sec);
+      }
+
+      function priceToY(price) {
+        if (!candleSeries || price == null) return null;
+        const y = candleSeries.priceToCoordinate(price);
+        return (y !== null && Number.isFinite(y)) ? y : null;
+      }
+
+      function yToPrice(y) {
+        if (!candleSeries) return null;
+        const p = candleSeries.coordinateToPrice(y);
+        return (p !== null && Number.isFinite(p)) ? p : null;
+      }
+
+      function applyMagnetSnap(x, y) {
+        let time = xToTime(x);
+        let price = yToPrice(y);
+        if (time == null || price == null) return null;
+
+        if (state.magnet && state.candles.length) {
+          const tfSec = getTfObj().sec;
+          let nearest = null;
+          let minDt = Infinity;
+          for (let i = state.candles.length - 1; i >= 0; i--) {
+            const dt = Math.abs(state.candles[i].time - time);
+            if (dt < minDt) { minDt = dt; nearest = state.candles[i]; }
+            if (state.candles[i].time < time - tfSec * 2) break;
+          }
+          if (nearest && minDt <= tfSec * 1.5) {
+            const ohlc = [nearest.open, nearest.high, nearest.low, nearest.close];
+            let bestP = price;
+            let bestDist = Infinity;
+            for (const p of ohlc) {
+              const py = priceToY(p);
+              if (py !== null) {
+                const dy = Math.abs(py - y);
+                if (dy < bestDist && dy < 36) { bestDist = dy; bestP = p; }
+              }
+            }
+            price = bestP;
+            time = nearest.time;
+          }
+        }
+        return { time, price };
+      }
+
+      function syncCanvasSize() {
+        const pane = document.getElementById('main-pane');
+        const dpr = window.devicePixelRatio || 1;
+        const w = pane.clientWidth;
+        const h = pane.clientHeight;
+        if (w <= 0 || h <= 0) return;
+        if (drawCanvas.width !== Math.floor(w * dpr) || drawCanvas.height !== Math.floor(h * dpr)) {
+          drawCanvas.width = Math.floor(w * dpr);
+          drawCanvas.height = Math.floor(h * dpr);
+        }
+        drawCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function scheduleOverlayRender() {
+        if (rafPending) return;
+        rafPending = true;
+        requestAnimationFrame(() => {
+          rafPending = false;
+          renderDrawings();
+          updateAxisCountdownPill();
+        });
+      }
+
+      function hexToRgba(hex, alpha) {
+        const h = (hex || '#2962ff').replace('#', '');
+        if (h.length !== 6) return `rgba(41, 98, 255, ${alpha})`;
+        return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, ${alpha})`;
+      }
+
+      function renderDrawings() {
+        if (!mainChart || !candleSeries) return;
+        syncCanvasSize();
+        const { w, h, plotW, plotH, rightW } = getPlotDimensions();
+        drawCtx.clearRect(0, 0, w, h);
+
+        const drawings = getSymbolDrawings();
+
+        drawCtx.save();
+        drawCtx.beginPath();
+        drawCtx.rect(0, 0, plotW, plotH);
+        drawCtx.clip();
+
+        for (const d of drawings) {
+          drawSingleShape(d, d.id === state.selectedDrawId, plotW, plotH);
+        }
+
+        if (state.placingTool) {
+          renderPlacementPreview(plotW, plotH);
+        }
+        drawCtx.restore();
+
+        // Price tags on right axis for horizontal lines
+        for (const d of drawings) {
+          if (d.type === 'hline') {
+            const y = priceToY(d.p1.price);
+            if (y !== null && y >= 0 && y <= plotH) {
+              drawCtx.save();
+              drawCtx.fillStyle = d.color || '#2962ff';
+              drawCtx.fillRect(w - rightW, y - 9, rightW, 18);
+              drawCtx.fillStyle = '#ffffff';
+              drawCtx.font = '600 10px monospace';
+              drawCtx.textAlign = 'center';
+              drawCtx.textBaseline = 'middle';
+              drawCtx.fillText(formatPrice(d.p1.price), w - rightW / 2, y);
+              drawCtx.restore();
+            }
+          }
+        }
+
+        syncHandlesDOM();
+      }
+
+      function drawSingleShape(d, isSelected, plotW, plotH) {
+        drawCtx.save();
+        drawCtx.strokeStyle = d.color || '#2962ff';
+        drawCtx.lineWidth = (d.width || 2) + (isSelected ? 0.5 : 0);
+        drawCtx.setLineDash([]);
+
+        if (d.type === 'hline') {
+          const y = priceToY(d.p1.price);
+          if (y !== null) {
+            drawCtx.beginPath();
+            drawCtx.moveTo(0, y);
+            drawCtx.lineTo(plotW, y);
+            drawCtx.stroke();
+          }
+        } else if (d.type === 'trendline') {
+          const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+          const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+          if (x1 != null && y1 != null && x2 != null && y2 != null) {
+            drawCtx.beginPath();
+            drawCtx.moveTo(x1, y1);
+            drawCtx.lineTo(x2, y2);
+            drawCtx.stroke();
+          }
+        } else if (d.type === 'ray') {
+          const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+          const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+          if (x1 != null && y1 != null && x2 != null && y2 != null) {
+            const dx = x2 - x1, dy = y2 - y1;
+            const scale = 4000 / Math.max(1, Math.hypot(dx, dy));
+            drawCtx.beginPath();
+            drawCtx.moveTo(x1, y1);
+            drawCtx.lineTo(x1 + dx * scale, y1 + dy * scale);
+            drawCtx.stroke();
+          }
+        } else if (d.type === 'rect') {
+          const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+          const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+          if (x1 != null && y1 != null && x2 != null && y2 != null) {
+            const rx = Math.min(x1, x2), ry = Math.min(y1, y2);
+            const rw = Math.abs(x2 - x1), rh = Math.abs(y2 - y1);
+            drawCtx.fillStyle = hexToRgba(d.color, 0.16);
+            drawCtx.fillRect(rx, ry, rw, rh);
+            drawCtx.strokeRect(rx, ry, rw, rh);
+          }
+        } else if (d.type === 'fib') {
+          const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+          const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+          if (x1 != null && y1 != null && x2 != null && y2 != null) {
+            const leftX = Math.min(x1, x2);
+            const spanX = Math.max(Math.abs(x2 - x1), 90);
+            const pDiff = d.p2.price - d.p1.price;
+
+            drawCtx.save();
+            drawCtx.strokeStyle = 'rgba(148,163,184,0.45)';
+            drawCtx.lineWidth = 1;
+            drawCtx.setLineDash([4, 4]);
+            drawCtx.beginPath();
+            drawCtx.moveTo(x1, y1);
+            drawCtx.lineTo(x2, y2);
+            drawCtx.stroke();
+            drawCtx.restore();
+
+            for (const f of FIB_LEVELS) {
+              const lvlPrice = d.p2.price - pDiff * f.lv;
+              const ly = priceToY(lvlPrice);
+              if (ly === null) continue;
+              drawCtx.strokeStyle = f.color;
+              drawCtx.lineWidth = (f.lv === 0.618 || f.lv === 0.5) ? 1.5 : 1;
+              drawCtx.beginPath();
+              drawCtx.moveTo(leftX, ly);
+              drawCtx.lineTo(leftX + spanX, ly);
+              drawCtx.stroke();
+              drawCtx.fillStyle = f.color;
+              drawCtx.font = '600 10px monospace';
+              drawCtx.textBaseline = 'bottom';
+              drawCtx.fillText(`${f.lv} (${formatPrice(lvlPrice)})`, leftX + 4, ly - 2);
+            }
+          }
+        } else if (d.type === 'long' || d.type === 'short') {
+          const x1 = timeToX(d.entry.time);
+          const x2 = timeToX(d.endTime);
+          const yEntry = priceToY(d.entry.price);
+          const yTp = priceToY(d.tpPrice);
+          const ySl = priceToY(d.slPrice);
+          if (x1 != null && x2 != null && yEntry != null && yTp != null && ySl != null) {
+            const rx = Math.min(x1, x2);
+            const rw = Math.max(Math.abs(x2 - x1), 48);
+
+            const tpTop = Math.min(yEntry, yTp), tpH = Math.abs(yTp - yEntry);
+            drawCtx.fillStyle = 'rgba(38, 166, 154, 0.22)';
+            drawCtx.fillRect(rx, tpTop, rw, tpH);
+            drawCtx.strokeStyle = '#26a69a';
+            drawCtx.lineWidth = 1.2;
+            drawCtx.strokeRect(rx, tpTop, rw, tpH);
+
+            const slTop = Math.min(yEntry, ySl), slH = Math.abs(ySl - yEntry);
+            drawCtx.fillStyle = 'rgba(239, 83, 80, 0.22)';
+            drawCtx.fillRect(rx, slTop, rw, slH);
+            drawCtx.strokeStyle = '#ef5350';
+            drawCtx.strokeRect(rx, slTop, rw, slH);
+
+            drawCtx.strokeStyle = '#d1d4dc';
+            drawCtx.lineWidth = 1.5;
+            drawCtx.beginPath();
+            drawCtx.moveTo(rx, yEntry);
+            drawCtx.lineTo(rx + rw, yEntry);
+            drawCtx.stroke();
+
+            const risk = Math.abs(d.entry.price - d.slPrice);
+            const reward = Math.abs(d.tpPrice - d.entry.price);
+            const rr = risk > 0 ? (reward / risk).toFixed(2) : '0.00';
+
+            drawCtx.font = '700 10px monospace';
+            drawCtx.textBaseline = 'middle';
+            drawCtx.fillStyle = '#26a69a';
+            drawCtx.fillText(`TP ${formatPrice(d.tpPrice)}`, rx + 6, tpTop + Math.min(12, tpH / 2));
+            drawCtx.fillStyle = '#ef5350';
+            drawCtx.fillText(`SL ${formatPrice(d.slPrice)}`, rx + 6, slTop + Math.max(slH - 10, slH / 2));
+
+            const rrLabel = `${d.type === 'long' ? 'LONG' : 'SHORT'} R:R ${rr}`;
+            const tw = drawCtx.measureText(rrLabel).width + 10;
+            drawCtx.fillStyle = '#1e222d';
+            drawCtx.fillRect(rx + 6, yEntry - 9, tw, 18);
+            drawCtx.strokeStyle = '#2a2e39';
+            drawCtx.strokeRect(rx + 6, yEntry - 9, tw, 18);
+            drawCtx.fillStyle = '#ffffff';
+            drawCtx.fillText(rrLabel, rx + 11, yEntry);
+          }
+        }
+        drawCtx.restore();
+      }
+
+      function renderPlacementPreview(plotW, plotH) {
+        const prev = state.pointerPreview;
+        const pts = state.placingPoints;
+
+        if (prev) {
+          drawCtx.save();
+          drawCtx.strokeStyle = 'rgba(41, 98, 255, 0.78)';
+          drawCtx.lineWidth = 1;
+          drawCtx.setLineDash([4, 4]);
+          drawCtx.beginPath();
+          drawCtx.moveTo(prev.x, 0); drawCtx.lineTo(prev.x, plotH);
+          drawCtx.moveTo(0, prev.y); drawCtx.lineTo(plotW, prev.y);
+          drawCtx.stroke();
+
+          drawCtx.fillStyle = '#2962ff';
+          drawCtx.setLineDash([]);
+          drawCtx.beginPath();
+          drawCtx.arc(prev.x, prev.y, 4.5, 0, Math.PI * 2);
+          drawCtx.fill();
+          drawCtx.restore();
+        }
+
+        if (pts.length === 1) {
+          const x1 = timeToX(pts[0].time), y1 = priceToY(pts[0].price);
+          if (x1 != null && y1 != null) {
+            if (prev) {
+              drawSingleShape({
+                type: state.placingTool,
+                color: '#2962ff',
+                width: 2,
+                p1: pts[0],
+                p2: { time: prev.time, price: prev.price }
+              }, false, plotW, plotH);
+            }
+            drawCtx.save();
+            drawCtx.fillStyle = '#ffffff';
+            drawCtx.strokeStyle = '#2962ff';
+            drawCtx.lineWidth = 2.5;
+            drawCtx.beginPath();
+            drawCtx.arc(x1, y1, 5.5, 0, Math.PI * 2);
+            drawCtx.fill();
+            drawCtx.stroke();
+            drawCtx.restore();
+          }
+        }
+      }
+
+      function distToSegment(px, py, x1, y1, x2, y2) {
+        const dx = x2 - x1, dy = y2 - y1;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+        return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+      }
+
+      function hitTestDrawings(x, y) {
+        const drawings = getSymbolDrawings();
+        const tol = 18;
+        for (let i = drawings.length - 1; i >= 0; i--) {
+          const d = drawings[i];
+          if (d.type === 'hline') {
+            const hy = priceToY(d.p1.price);
+            if (hy != null && Math.abs(y - hy) <= tol) return d;
+          } else if (d.type === 'trendline') {
+            const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+            const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+            if (x1 != null && y1 != null && x2 != null && y2 != null && distToSegment(x, y, x1, y1, x2, y2) <= tol) return d;
+          } else if (d.type === 'ray') {
+            const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+            const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+            if (x1 != null && y1 != null && x2 != null && y2 != null) {
+              const dx = x2 - x1, dy = y2 - y1;
+              const sc = 4000 / Math.max(1, Math.hypot(dx, dy));
+              if (distToSegment(x, y, x1, y1, x1 + dx * sc, y1 + dy * sc) <= tol) return d;
+            }
+          } else if (d.type === 'rect' || d.type === 'fib') {
+            const x1 = timeToX(d.p1.time), y1 = priceToY(d.p1.price);
+            const x2 = timeToX(d.p2.time), y2 = priceToY(d.p2.price);
+            if (x1 != null && y1 != null && x2 != null && y2 != null) {
+              if (x >= Math.min(x1, x2) - tol && x <= Math.max(x1, x2) + tol &&
+                  y >= Math.min(y1, y2) - tol && y <= Math.max(y1, y2) + tol) return d;
+            }
+          } else if (d.type === 'long' || d.type === 'short') {
+            const x1 = timeToX(d.entry.time), x2 = timeToX(d.endTime);
+            const yTp = priceToY(d.tpPrice), ySl = priceToY(d.slPrice);
+            if (x1 != null && x2 != null && yTp != null && ySl != null) {
+              if (x >= Math.min(x1, x2) - tol && x <= Math.max(x1, x2) + tol &&
+                  y >= Math.min(yTp, ySl) - tol && y <= Math.max(yTp, ySl) + tol) return d;
+            }
+          }
+        }
+        return null;
+      }
+
+      function selectDrawing(drawId) {
+        state.selectedDrawId = drawId;
+        const bar = document.getElementById('draw-edit-bar');
+        const d = getSymbolDrawings().find(item => item.id === drawId);
+
+        if (!d) {
+          bar.classList.add('hidden');
+          handlesLayer.innerHTML = '';
+          scheduleOverlayRender();
+          return;
+        }
+
+        bar.classList.remove('hidden');
+        document.getElementById('edit-width').textContent = (d.width || 2) + 'px';
+        document.querySelectorAll('#edit-colors button').forEach(btn => {
+          btn.style.outline = btn.dataset.col === d.color ? '2px solid #ffffff' : 'none';
+        });
+
+        rebuildHandlesDOM(d);
+        scheduleOverlayRender();
+      }
+
+      function getHandleDescriptors(d) {
+        const { plotW } = getPlotDimensions();
+        if (d.type === 'hline') return [{ key: 'p1', x: plotW * 0.5, y: priceToY(d.p1.price), cls: '' }];
+        if (d.type === 'trendline' || d.type === 'ray' || d.type === 'rect' || d.type === 'fib') {
+          return [
+            { key: 'p1', x: timeToX(d.p1.time), y: priceToY(d.p1.price), cls: '' },
+            { key: 'p2', x: timeToX(d.p2.time), y: priceToY(d.p2.price), cls: '' }
+          ];
+        }
+        if (d.type === 'long' || d.type === 'short') {
+          const x1 = timeToX(d.entry.time), x2 = timeToX(d.endTime);
+          const midX = (x1 != null && x2 != null) ? (x1 + x2) / 2 : x1;
+          return [
+            { key: 'entry', x: x1,   y: priceToY(d.entry.price), cls: 'handle-entry' },
+            { key: 'tp',    x: midX, y: priceToY(d.tpPrice),     cls: 'handle-tp' },
+            { key: 'sl',    x: midX, y: priceToY(d.slPrice),     cls: 'handle-sl' },
+            { key: 'end',   x: x2,   y: priceToY(d.entry.price), cls: '' }
+          ];
+        }
+        return [];
+      }
+
+      function rebuildHandlesDOM(d) {
+        handlesLayer.innerHTML = '';
+        if (!d) return;
+        getHandleDescriptors(d).forEach(h => {
+          const el = document.createElement('div');
+          el.className = 'draw-handle ' + (h.cls || '');
+          if (h.x == null || h.y == null) el.style.display = 'none';
+          else { el.style.left = h.x + 'px'; el.style.top = h.y + 'px'; }
+
+          el.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            el.setPointerCapture(e.pointerId);
+            state.draggingHandle = { drawId: d.id, key: h.key };
+          });
+
+          el.addEventListener('pointermove', (e) => {
+            if (!state.draggingHandle || state.draggingHandle.drawId !== d.id || state.draggingHandle.key !== h.key) return;
+            e.stopPropagation();
+            e.preventDefault();
+            const rect = drawCanvas.getBoundingClientRect();
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+            const snapped = applyMagnetSnap(cx, cy);
+            if (!snapped) return;
+
+            if (h.key === 'p1') {
+              d.p1.price = snapped.price;
+              if (d.type !== 'hline') d.p1.time = snapped.time;
+            } else if (h.key === 'p2') {
+              d.p2.time = snapped.time;
+              d.p2.price = snapped.price;
+            } else if (h.key === 'entry') {
+              const dp = snapped.price - d.entry.price;
+              const dt = snapped.time - d.entry.time;
+              d.entry.price = snapped.price;
+              d.entry.time = snapped.time;
+              d.tpPrice += dp;
+              d.slPrice += dp;
+              d.endTime += dt;
+            } else if (h.key === 'tp') {
+              d.tpPrice = snapped.price;
+            } else if (h.key === 'sl') {
+              d.slPrice = snapped.price;
+            } else if (h.key === 'end') {
+              d.endTime = Math.max(d.entry.time + getTfObj().sec * 2, snapped.time);
+            }
+
+            showFingerTooltip(cx, cy, snapped.price, snapped.time);
+            scheduleOverlayRender();
+          });
+
+          const endDrag = (e) => {
+            if (!state.draggingHandle) return;
+            e.stopPropagation();
+            state.draggingHandle = null;
+            hideFingerTooltip();
+            saveDrawings();
+          };
+          el.addEventListener('pointerup', endDrag);
+          el.addEventListener('pointercancel', endDrag);
+
+          handlesLayer.appendChild(el);
+        });
+      }
+
+      function syncHandlesDOM() {
+        if (!state.selectedDrawId) return;
+        const d = getSymbolDrawings().find(item => item.id === state.selectedDrawId);
+        if (!d) { handlesLayer.innerHTML = ''; return; }
+        const list = getHandleDescriptors(d);
+        const nodes = handlesLayer.querySelectorAll('.draw-handle');
+        if (nodes.length !== list.length) { rebuildHandlesDOM(d); return; }
+        list.forEach((h, idx) => {
+          const el = nodes[idx];
+          if (h.x == null || h.y == null) el.style.display = 'none';
+          else { el.style.display = 'flex'; el.style.left = h.x + 'px'; el.style.top = h.y + 'px'; }
+        });
+      }
+
+      function startDrawingTool(tool) {
+        selectDrawing(null);
+        state.placingTool = tool;
+        state.placingPoints = [];
+        state.pointerPreview = null;
+
+        drawCanvas.classList.remove('pointer-events-none');
+        drawCanvas.classList.add('pointer-events-auto');
+
+        const isSingle = (tool === 'hline' || tool === 'long' || tool === 'short');
+        document.getElementById('draw-guide-text').textContent = isSingle ? 'แตะตำแหน่งที่ต้องการวาง' : 'แตะจุดที่ 1';
+        document.getElementById('draw-guide-pill').classList.remove('hidden');
+        scheduleOverlayRender();
+      }
+
+      function cancelDrawingTool() {
+        state.placingTool = null;
+        state.placingPoints = [];
+        state.pointerPreview = null;
+        drawCanvas.classList.add('pointer-events-none');
+        drawCanvas.classList.remove('pointer-events-auto');
+        document.getElementById('draw-guide-pill').classList.add('hidden');
+        hideFingerTooltip();
+        scheduleOverlayRender();
+      }
+
+      function showFingerTooltip(x, y, price, time) {
+        const tip = document.getElementById('draw-tooltip');
+        const pane = document.getElementById('main-pane');
+        tip.style.left = Math.max(72, Math.min(pane.clientWidth - 72, x)) + 'px';
+        tip.style.top = Math.max(8, y - 56) + 'px';
+        tip.textContent = `${formatPrice(price)} • ${formatCandleTimeUTC7(time)}`;
+        tip.classList.remove('hidden');
+      }
+
+      function hideFingerTooltip() {
+        document.getElementById('draw-tooltip').classList.add('hidden');
+      }
+
+      function commitDrawingPoint(cx, cy) {
+        const snapped = applyMagnetSnap(cx, cy);
+        if (!snapped) return;
+        const tool = state.placingTool;
+        const list = getSymbolDrawings();
+
+        if (tool === 'hline') {
+          const item = { id: 'd_' + Date.now(), type: 'hline', color: '#2962ff', width: 2, p1: snapped };
+          list.push(item);
+          saveDrawings();
+          cancelDrawingTool();
+          selectDrawing(item.id);
+          return;
+        }
+
+        if (tool === 'long' || tool === 'short') {
+          const { plotH } = getPlotDimensions();
+          const topP = yToPrice(10), botP = yToPrice(plotH - 10);
+          const span = (topP != null && botP != null) ? Math.abs(topP - botP) : 0;
+          const risk = span > 0 ? span * 0.09 : snapped.price * 0.004;
+          const isLong = tool === 'long';
+          const item = {
+            id: 'd_' + Date.now(),
+            type: tool,
+            color: isLong ? '#26a69a' : '#ef5350',
+            width: 2,
+            entry: snapped,
+            tpPrice: isLong ? snapped.price + risk * 2 : snapped.price - risk * 2,
+            slPrice: isLong ? snapped.price - risk : snapped.price + risk,
+            endTime: snapped.time + getTfObj().sec * 14
+          };
+          list.push(item);
+          saveDrawings();
+          cancelDrawingTool();
+          selectDrawing(item.id);
+          return;
+        }
+
+        if (state.placingPoints.length === 0) {
+          state.placingPoints.push(snapped);
+          document.getElementById('draw-guide-text').textContent = 'แตะจุดที่ 2';
+          scheduleOverlayRender();
+        } else {
+          const item = {
+            id: 'd_' + Date.now(),
+            type: tool,
+            color: '#2962ff',
+            width: 2,
+            p1: state.placingPoints[0],
+            p2: snapped
+          };
+          list.push(item);
+          saveDrawings();
+          cancelDrawingTool();
+          selectDrawing(item.id);
+        }
+      }
+
+      // Finger-offset preview (offset -28px Y on touch so finger never blocks target point)
+      let placingDown = false;
+      function getPointerPoint(e) {
+        const rect = drawCanvas.getBoundingClientRect();
+        const yOff = e.pointerType === 'touch' ? -28 : 0;
+        return { cx: e.clientX - rect.left, cy: Math.max(4, e.clientY - rect.top + yOff) };
+      }
+
+      drawCanvas.addEventListener('pointerdown', (e) => {
+        if (!state.placingTool) return;
+        e.preventDefault();
+        placingDown = true;
+        drawCanvas.setPointerCapture(e.pointerId);
+        const { cx, cy } = getPointerPoint(e);
+        const snapped = applyMagnetSnap(cx, cy);
+        if (snapped) {
+          const sx = timeToX(snapped.time) ?? cx;
+          const sy = priceToY(snapped.price) ?? cy;
+          state.pointerPreview = { x: sx, y: sy, time: snapped.time, price: snapped.price };
+          showFingerTooltip(sx, sy, snapped.price, snapped.time);
+          scheduleOverlayRender();
+        }
+      });
+
+      drawCanvas.addEventListener('pointermove', (e) => {
+        if (!state.placingTool) return;
+        if (!placingDown && e.pointerType === 'touch') return;
+        e.preventDefault();
+        const { cx, cy } = getPointerPoint(e);
+        const snapped = applyMagnetSnap(cx, cy);
+        if (snapped) {
+          const sx = timeToX(snapped.time) ?? cx;
+          const sy = priceToY(snapped.price) ?? cy;
+          state.pointerPreview = { x: sx, y: sy, time: snapped.time, price: snapped.price };
+          if (placingDown) showFingerTooltip(sx, sy, snapped.price, snapped.time);
+          scheduleOverlayRender();
+        }
+      });
+
+      drawCanvas.addEventListener('pointerup', (e) => {
+        if (!state.placingTool || !placingDown) return;
+        e.preventDefault();
+        placingDown = false;
+        hideFingerTooltip();
+        const { cx, cy } = getPointerPoint(e);
+        commitDrawingPoint(cx, cy);
+      });
+
+      drawCanvas.addEventListener('pointercancel', () => {
+        placingDown = false;
+        hideFingerTooltip();
+      });
+
+      /* -------------------------------------------------------------------
+         9. UI RENDERERS & MODALS
+         ------------------------------------------------------------------- */
+      function escapeHTML(s) {
+        return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('opacity-0');
+        el.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.classList.remove('opacity-100');
+          el.classList.add('opacity-0');
+        }, 2000);
+      }
+
+      function renderTfPills() {
+        document.getElementById('tf-pills').innerHTML = TIMEFRAMES.map(t => {
+          const active = t.id === state.tf;
+          return `<button type="button" data-tf="${t.id}" class="shrink-0 h-7 px-2 rounded-md text-[11px] font-mono font-bold transition ${active ? 'bg-tvBlue text-white shadow' : 'text-tvMuted hover:text-white'}">${t.label}</button>`;
+        }).join('');
+      }
+
+      function renderSymbolModal() {
+        const q = document.getElementById('sym-input').value.trim().toUpperCase();
+        const directBox = document.getElementById('direct-load-box');
+        if (q.length > 0) {
+          directBox.classList.remove('hidden');
+          document.getElementById('direct-ticker').textContent = q;
+        } else {
+          directBox.classList.add('hidden');
+        }
+
+        const list = q.length > 0
+          ? PRESET_SYMBOLS.filter(s => s.symbol.includes(q) || s.name.toUpperCase().includes(q))
+          : PRESET_SYMBOLS;
+
+        const wrap = document.getElementById('sym-list');
+        if (!list.length) {
+          wrap.innerHTML = `<div class="py-8 text-center text-xs text-tvMuted">กด "เปิดกราฟ ${escapeHTML(q)}" ด้านบนเพื่อโหลดทันที</div>`;
+          return;
+        }
+
+        wrap.innerHTML = list.map(s => {
+          const active = state.symbolObj.symbol === s.symbol;
+          return `
+            <button type="button" data-sym="${escapeHTML(s.symbol)}"
+              class="sym-row w-full flex items-center justify-between p-2.5 rounded-xl border text-left transition ${active ? 'bg-tvBlue/15 border-tvBlue/60' : 'bg-tvPanel border-tvBorder hover:bg-tvBorder/60'}">
+              <div class="min-w-0 pr-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-bold text-white font-mono">${escapeHTML(s.symbol)}</span>
+                  <span class="text-[9px] px-1.5 py-0.5 rounded bg-tvBg text-tvMuted font-semibold">${escapeHTML(s.exchange)}</span>
+                </div>
+                <div class="text-[11px] text-tvMuted truncate">${escapeHTML(s.name)}</div>
+              </div>
+              <span class="text-[11px] font-semibold text-tvBlue shrink-0">เปิด</span>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function renderIndModal() {
+        document.getElementById('pane-ind').innerHTML = INDICATORS.map(ind => {
+          const on = state.activeInds.includes(ind.id);
+          return `
+            <button type="button" data-ind="${ind.id}"
+              class="ind-row w-full flex items-center justify-between p-3 rounded-xl border text-left transition ${on ? 'bg-tvBlue/15 border-tvBlue/60' : 'bg-tvBg border-tvBorder hover:bg-tvBorder/40'}">
+              <div class="min-w-0 pr-2">
+                <div class="flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${ind.color}"></span>
+                  <span class="text-xs font-bold text-white">${ind.name}</span>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded bg-tvPanel text-tvMuted">${ind.type === 'overlay' ? 'ทับกราฟ' : 'หน้าต่างล่าง'}</span>
+                </div>
+                <div class="text-[11px] text-tvMuted mt-0.5">${ind.desc}</div>
+              </div>
+              <div class="shrink-0 w-10 h-5 rounded-full p-0.5 transition ${on ? 'bg-tvBlue' : 'bg-tvBorder'} flex items-center ${on ? 'justify-end' : 'justify-start'}">
+                <div class="w-4 h-4 rounded-full bg-white shadow"></div>
+              </div>
+            </button>
+          `;
+        }).join('');
+      }
+
+      function renderCustomList() {
+        const wrap = document.getElementById('custom-list');
+        if (!state.customScripts.length) {
+          wrap.innerHTML = `<div class="p-2.5 rounded-xl bg-tvBg border border-tvBorder text-center text-xs text-tvMuted">ยังไม่มีสคริปต์ — เลือกเทมเพลตด้านล่างเพื่อเริ่มได้เลย</div>`;
+          return;
+        }
+        wrap.innerHTML = state.customScripts.map(sc => `
+          <div class="flex items-center justify-between p-2.5 rounded-xl bg-tvBg border ${sc.enabled ? 'border-tvBlue/60' : 'border-tvBorder'}">
+            <div class="min-w-0 pr-2">
+              <div class="text-xs font-bold text-white truncate">${escapeHTML(sc.name)}</div>
+              <div class="text-[10px] text-tvMuted">${sc.mode === 'overlay' ? 'ทับกราฟหลัก' : 'หน้าต่างล่าง'}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-ctog="${sc.id}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold ${sc.enabled ? 'bg-tvBlue text-white' : 'bg-tvPanel text-tvMuted'}">${sc.enabled ? 'เปิด' : 'ปิด'}</button>
+              <button type="button" data-cdel="${sc.id}" class="px-2 py-1 rounded-lg bg-tvRed/15 text-[11px] text-tvRed">ลบ</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      function updateMagnetUI() {
+        const btn = document.getElementById('btn-magnet');
+        btn.className = state.magnet
+          ? 'shrink-0 h-8 px-2.5 rounded-xl bg-tvBlue border border-blue-400 text-xs font-bold text-white flex items-center gap-1'
+          : 'shrink-0 h-8 px-2.5 rounded-xl bg-tvBg border border-tvBorder text-xs font-bold text-tvMuted flex items-center gap-1';
+      }
+
+      function setDrawToolbarOpen(open) {
+        state.drawBarOpen = open;
+        document.getElementById('draw-toolbar').classList.toggle('hidden', !open);
+        const btn = document.getElementById('btn-draw');
+        btn.className = open
+          ? 'w-8 h-8 rounded-lg bg-tvBlue border border-blue-400 text-sm flex items-center justify-center transition shadow'
+          : 'w-8 h-8 rounded-lg bg-tvBg hover:bg-tvBorder/70 active:scale-95 border border-tvBorder text-sm flex items-center justify-center transition';
+        if (!open) cancelDrawingTool();
+      }
+
+      /* -------------------------------------------------------------------
+         10. EVENT BINDINGS
+         ------------------------------------------------------------------- */
+      function bindEvents() {
+        // Timeframes
+        document.getElementById('tf-pills').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-tf]');
+          if (!btn || btn.dataset.tf === state.tf) return;
+          state.tf = btn.dataset.tf;
+          saveLS('fv_v4_tf', state.tf);
+          loadMarketData();
+        });
+
+        // Symbol Search Modal
+        const modalSym = document.getElementById('modal-symbol');
+        const symInput = document.getElementById('sym-input');
+        document.getElementById('btn-symbol').addEventListener('click', () => {
+          modalSym.classList.remove('hidden');
+          symInput.value = '';
+          renderSymbolModal();
+          setTimeout(() => symInput.focus(), 50);
+        });
+        document.getElementById('close-symbol').addEventListener('click', () => modalSym.classList.add('hidden'));
+        symInput.addEventListener('input', renderSymbolModal);
+
+        document.getElementById('sym-list').addEventListener('click', (e) => {
+          const row = e.target.closest('.sym-row');
+          if (!row) return;
+          state.symbolObj = normalizeSymbol(row.dataset.sym);
+          saveLS('fv_v4_sym', state.symbolObj);
+          modalSym.classList.add('hidden');
+          loadMarketData();
+        });
+
+        document.getElementById('btn-direct-load').addEventListener('click', () => {
+          const raw = symInput.value.trim();
+          if (!raw) return;
+          state.symbolObj = normalizeSymbol(raw);
+          saveLS('fv_v4_sym', state.symbolObj);
+          modalSym.classList.add('hidden');
+          loadMarketData();
+        });
+
+        // Indicators & Custom Script Modal (+ button)
+        const modalInd = document.getElementById('modal-ind');
+        const tabInd = document.getElementById('tab-ind');
+        const tabCode = document.getElementById('tab-code');
+        const paneInd = document.getElementById('pane-ind');
+        const paneCode = document.getElementById('pane-code');
+
+        function switchIndTab(tab) {
+          const isInd = tab === 'ind';
+          paneInd.classList.toggle('hidden', !isInd);
+          paneCode.classList.toggle('hidden', isInd);
+          tabInd.className = isInd ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-tvBlue text-white transition' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-tvMuted hover:text-white transition';
+          tabCode.className = !isInd ? 'px-3 py-1.5 rounded-lg text-xs font-bold bg-tvBlue text-white transition' : 'px-3 py-1.5 rounded-lg text-xs font-bold text-tvMuted hover:text-white transition';
+        }
+
+        tabInd.addEventListener('click', () => switchIndTab('ind'));
+        tabCode.addEventListener('click', () => { switchIndTab('code'); renderCustomList(); });
+
+        document.getElementById('btn-ind').addEventListener('click', () => {
+          renderIndModal();
+          renderCustomList();
+          modalInd.classList.remove('hidden');
+        });
+        document.getElementById('close-ind').addEventListener('click', () => modalInd.classList.add('hidden'));
+        modalInd.addEventListener('click', (e) => { if (e.target === modalInd) modalInd.classList.add('hidden'); });
+
+        paneInd.addEventListener('click', (e) => {
+          const row = e.target.closest('.ind-row');
+          if (!row) return;
+          const id = row.dataset.ind;
+          if (state.activeInds.includes(id)) state.activeInds = state.activeInds.filter(x => x !== id);
+          else state.activeInds.push(id);
+          saveLS('fv_v4_inds', state.activeInds);
+          renderIndModal();
+          renderIndicators();
+        });
+
+        // Custom Script Templates & Save
+        document.querySelectorAll('.tpl-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const tpl = CUSTOM_TEMPLATES[btn.dataset.tpl];
+            if (!tpl) return;
+            document.getElementById('custom-name').value = tpl.name;
+            document.getElementById('custom-mode').value = tpl.mode;
+            document.getElementById('custom-code').value = tpl.code;
+            document.getElementById('custom-err').classList.add('hidden');
+          });
+        });
+
+        document.getElementById('btn-save-script').addEventListener('click', () => {
+          const name = document.getElementById('custom-name').value.trim();
+          const mode = document.getElementById('custom-mode').value;
+          const code = document.getElementById('custom-code').value.trim();
+          const errEl = document.getElementById('custom-err');
+          errEl.classList.add('hidden');
+
+          if (!name || !code) {
+            errEl.textContent = 'กรุณากรอกชื่อและโค้ดให้ครบ';
+            errEl.classList.remove('hidden');
+            return;
+          }
+          try {
+            const res = executeCustomScript({ name, mode, code }, state.candles);
+            if (!res.plots.length && !res.markers.length) {
+              errEl.textContent = 'ไม่พบคำสั่ง plot(...) หรือ mark(...)';
+              errEl.classList.remove('hidden');
+              return;
+            }
+          } catch (err) {
+            errEl.textContent = 'โค้ดผิดพลาด: ' + err.message;
+            errEl.classList.remove('hidden');
+            return;
+          }
+
+          state.customScripts.push({ id: 'cs_' + Date.now(), name, mode, code, enabled: true });
+          saveLS('fv_v4_custom', state.customScripts);
+          renderCustomList();
+          renderIndicators();
+          showToast('เพิ่มสคริปต์ "' + name + '" แล้ว');
+        });
+
+        document.getElementById('custom-list').addEventListener('click', (e) => {
+          const tid = e.target.dataset.ctog;
+          const did = e.target.dataset.cdel;
+          if (tid) {
+            const item = state.customScripts.find(c => c.id === tid);
+            if (item) { item.enabled = !item.enabled; saveLS('fv_v4_custom', state.customScripts); renderCustomList(); renderIndicators(); }
+          } else if (did) {
+            state.customScripts = state.customScripts.filter(c => c.id !== did);
+            saveLS('fv_v4_custom', state.customScripts);
+            renderCustomList();
+            renderIndicators();
+            showToast('ลบสคริปต์แล้ว');
+          }
+        });
+
+        // Drawing Toolbar (✏️ button)
+        document.getElementById('btn-draw').addEventListener('click', () => {
+          updateMagnetUI();
+          setDrawToolbarOpen(!state.drawBarOpen);
+        });
+        document.getElementById('btn-close-drawbar').addEventListener('click', () => setDrawToolbarOpen(false));
+        document.getElementById('btn-cancel-draw').addEventListener('click', cancelDrawingTool);
+
+        document.querySelectorAll('.dt-btn').forEach(btn => {
+          btn.addEventListener('click', () => startDrawingTool(btn.dataset.tool));
+        });
+
+        document.getElementById('btn-magnet').addEventListener('click', () => {
+          state.magnet = !state.magnet;
+          saveLS('fv_v4_magnet', state.magnet);
+          updateMagnetUI();
+          showToast(state.magnet ? 'เปิดแม่เหล็กดูดราคา OHLC' : 'ปิดแม่เหล็ก');
+        });
+
+        document.getElementById('btn-clear-draws').addEventListener('click', () => {
+          state.drawingsBySym[state.symbolObj.symbol] = [];
+          saveDrawings();
+          selectDrawing(null);
+          scheduleOverlayRender();
+          showToast('ลบเส้นวาดทั้งหมดแล้ว');
+        });
+
+        // Selected Drawing Style Bar
+        document.getElementById('edit-colors').addEventListener('click', (e) => {
+          const btn = e.target.closest('button[data-col]');
+          if (!btn || !state.selectedDrawId) return;
+          const d = getSymbolDrawings().find(x => x.id === state.selectedDrawId);
+          if (!d) return;
+          d.color = btn.dataset.col;
+          saveDrawings();
+          selectDrawing(d.id);
+        });
+
+        document.getElementById('edit-width').addEventListener('click', () => {
+          const d = getSymbolDrawings().find(x => x.id === state.selectedDrawId);
+          if (!d) return;
+          d.width = (d.width || 2) >= 3 ? 1 : (d.width || 2) + 1;
+          saveDrawings();
+          selectDrawing(d.id);
+        });
+
+        document.getElementById('edit-delete').addEventListener('click', () => {
+          if (!state.selectedDrawId) return;
+          state.drawingsBySym[state.symbolObj.symbol] = getSymbolDrawings().filter(x => x.id !== state.selectedDrawId);
+          saveDrawings();
+          selectDrawing(null);
+          scheduleOverlayRender();
+          showToast('ลบเส้นแล้ว');
+        });
+      }
+
+      /* -------------------------------------------------------------------
+         11. BOOTSTRAP
+         ------------------------------------------------------------------- */
+      window.addEventListener('DOMContentLoaded', () => {
+        initCharts();
+        bindEvents();
+        startLiveClock();
+        loadMarketData();
+        setTimeout(resizeCharts, 150);
+        setTimeout(resizeCharts, 500);
+      });
+      window.addEventListener('load', () => {
+        resizeCharts();
+      });
+    })();
+  </script>
+</body>
+</html>
