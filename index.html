@@ -77,6 +77,26 @@
       </div>
     </div>
 
+    <!-- CANDLESTICK CHART WITH BOT ENTRIES -->
+    <section class="p-3 rounded-2xl bg-tvPanel border border-tvBorder">
+      <div class="flex items-center justify-between mb-2">
+        <div>
+          <span class="text-xs font-bold text-white">กราฟจุดเข้า-ออกของบอท (M15)</span>
+          <div id="chart-subtitle" class="text-[10px] text-tvMuted">แตะรายการเทรดด้านล่างเพื่อซูมดูจุดเข้า</div>
+        </div>
+        <button id="btn-fit-chart" type="button"
+          class="px-2 py-1 rounded-lg bg-tvBg border border-tvBorder text-[10px] text-tvText hover:text-white">
+          ดูทั้งหมด
+        </button>
+      </div>
+      <div id="candle-chart" class="w-full h-[270px] rounded-xl overflow-hidden bg-tvBg"></div>
+      <div class="flex items-center gap-3 mt-2 text-[10px] text-tvMuted flex-wrap">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvRed"></span> จุดเข้า SELL</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvGreen"></span> ปิด TP</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span> โซนรอเข้า (Gap)</span>
+      </div>
+    </section>
+
     <!-- ACTIVE POSITION / PENDING SETUP CARD -->
     <div id="status-card" class="hidden p-3.5 rounded-2xl border"></div>
 
@@ -113,13 +133,13 @@
         <span class="text-xs font-bold text-white">กราฟการเติบโตของพอร์ต (Equity Curve)</span>
         <span class="text-[10px] font-mono text-tvMuted">BOS • $$ • GAP</span>
       </div>
-      <div id="equity-chart" class="w-full h-[180px] rounded-xl overflow-hidden bg-tvBg"></div>
+      <div id="equity-chart" class="w-full h-[160px] rounded-xl overflow-hidden bg-tvBg"></div>
     </section>
 
     <!-- RECENT TRADES LIST -->
     <section class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
       <div class="flex items-center justify-between mb-2.5">
-        <h2 class="text-sm font-bold text-white">ประวัติการเทรดล่าสุด (Recent Trades)</h2>
+        <h2 class="text-sm font-bold text-white">ประวัติการเทรดล่าสุด (แตะเพื่อดูบนกราฟ)</h2>
         <span id="trade-count-badge" class="text-[11px] font-mono text-tvMuted">0 ไม้</span>
       </div>
       <div id="trades-list" class="space-y-2">
@@ -134,6 +154,10 @@
     const UTC7_SEC = 7 * 3600;
     let eqChart = null;
     let eqSeries = null;
+    let candleChart = null;
+    let candleSeries = null;
+    let activePriceLines = [];
+    let latestData = null;
 
     function pad2(n) { return n < 10 ? '0' + n : String(n); }
     function fmtThaiTime(unixSec) {
@@ -145,11 +169,31 @@
       return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    function initEquityChart() {
+    function initCharts() {
+      // 1. Candlestick Chart
+      const cEl = document.getElementById('candle-chart');
+      candleChart = LightweightCharts.createChart(cEl, {
+        width: cEl.clientWidth,
+        height: 270,
+        layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
+        grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: '#2a2e39' },
+        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false }
+      });
+      candleSeries = candleChart.addCandlestickSeries({
+        upColor: '#26a69a',
+        downColor: '#ef5350',
+        borderVisible: false,
+        wickUpColor: '#26a69a',
+        wickDownColor: '#ef5350'
+      });
+
+      // 2. Equity Chart
       const el = document.getElementById('equity-chart');
       eqChart = LightweightCharts.createChart(el, {
         width: el.clientWidth,
-        height: 180,
+        height: 160,
         layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
         grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
         rightPriceScale: { borderColor: '#2a2e39' },
@@ -161,12 +205,156 @@
         bottomColor: 'rgba(38, 166, 154, 0.0)',
         lineWidth: 2
       });
+
       window.addEventListener('resize', () => {
+        if (candleChart) candleChart.applyOptions({ width: cEl.clientWidth });
         if (eqChart) eqChart.applyOptions({ width: el.clientWidth });
       });
     }
 
+    function clearPriceLines() {
+      if (!candleSeries) return;
+      for (const line of activePriceLines) {
+        try { candleSeries.removePriceLine(line); } catch (e) {}
+      }
+      activePriceLines = [];
+    }
+
+    function addLine(price, color, title, style = LightweightCharts.LineStyle.Dashed) {
+      if (!candleSeries || !price) return;
+      const line = candleSeries.createPriceLine({
+        price: Number(price),
+        color,
+        lineWidth: 1,
+        lineStyle: style,
+        axisLabelVisible: true,
+        title
+      });
+      activePriceLines.push(line);
+    }
+
+    async function fetchFallbackCandles() {
+      // ดึงกราฟ M15 จาก Binance (PAXGUSDT) เป็นตัวสำรองกรณี data.json ยังไม่ได้ส่ง candles มา
+      const url = 'https://api.binance.com/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=500';
+      const res = await fetch(url);
+      if (!res.ok) return [];
+      const rows = await res.json();
+      return rows.map(r => ({
+        time: Math.floor(r[0] / 1000),
+        open: parseFloat(r[1]),
+        high: parseFloat(r[2]),
+        low: parseFloat(r[3]),
+        close: parseFloat(r[4])
+      }));
+    }
+
+    async function renderCandleChart(data) {
+      if (!candleSeries) return;
+      let rawCandles = Array.isArray(data.candles) && data.candles.length > 0 ? data.candles : null;
+      const subEl = document.getElementById('chart-subtitle');
+
+      if (!rawCandles) {
+        try {
+          rawCandles = await fetchFallbackCandles();
+          subEl.textContent = 'กราฟ M15 (อ้างอิง PAXG) • แตะรายการเทรดเพื่อซูมดู';
+        } catch (e) {
+          subEl.textContent = 'โหลดกราฟแท่งเทียนไม่สำเร็จ';
+          return;
+        }
+      } else {
+        subEl.textContent = 'กราฟจริงจากบอท M15 • แตะรายการเทรดเพื่อซูมดู';
+      }
+
+      // Format & sort candles in Thai Time
+      const seen = new Set();
+      const candles = [];
+      for (const c of rawCandles) {
+        const t = Number(c.time) + UTC7_SEC;
+        if (!seen.has(t)) {
+          seen.add(t);
+          candles.push({
+            time: t,
+            open: Number(c.open),
+            high: Number(c.high),
+            low: Number(c.low),
+            close: Number(c.close)
+          });
+        }
+      }
+      candles.sort((a, b) => a.time - b.time);
+      candleSeries.setData(candles);
+
+      // Build Markers for Trades + Open Trade
+      const markers = [];
+      const trades = data.trades || [];
+      for (const t of trades) {
+        if (t.entryTime) {
+          markers.push({
+            time: Number(t.entryTime) + UTC7_SEC,
+            position: 'aboveBar',
+            color: '#ef5350',
+            shape: 'arrowDown',
+            text: `SELL @${Number(t.entry).toFixed(1)}`
+          });
+        }
+        if (t.exitTime) {
+          const isWin = t.result === 'WIN';
+          markers.push({
+            time: Number(t.exitTime) + UTC7_SEC,
+            position: isWin ? 'belowBar' : 'aboveBar',
+            color: isWin ? '#26a69a' : '#ef5350',
+            shape: 'circle',
+            text: `${t.exitReason || (isWin ? 'TP' : 'SL')}`
+          });
+        }
+      }
+
+      if (data.openTrade && data.openTrade.entryTime) {
+        markers.push({
+          time: Number(data.openTrade.entryTime) + UTC7_SEC,
+          position: 'aboveBar',
+          color: '#ff9800',
+          shape: 'arrowDown',
+          text: `OPEN SELL @${Number(data.openTrade.entry).toFixed(1)}`
+        });
+      }
+
+      markers.sort((a, b) => a.time - b.time);
+      candleSeries.setMarkers(markers);
+
+      // Draw Active Lines (Open Trade or Pending Setup)
+      clearPriceLines();
+      if (data.openTrade) {
+        addLine(data.openTrade.entry, '#ffffff', 'ENTRY', LightweightCharts.LineStyle.Solid);
+        addLine(data.openTrade.tp, '#26a69a', 'TP (1:2)');
+        addLine(data.openTrade.sl, '#ef5350', 'SL (Spz)');
+      } else if (data.pendingSetup) {
+        addLine(data.pendingSetup.fvgBottom, '#f59e0b', 'GAP (รอเข้า)');
+        addLine(data.pendingSetup.spzHigh, '#ef5350', 'SL (Spz)');
+      }
+
+      candleChart.timeScale().fitContent();
+    }
+
+    function focusTradeOnChart(trade) {
+      if (!candleChart || !trade) return;
+      const from = (Number(trade.entryTime) + UTC7_SEC) - (15 * 60 * 12);
+      const to = (Number(trade.exitTime || trade.entryTime) + UTC7_SEC) + (15 * 60 * 12);
+      try {
+        candleChart.timeScale().setVisibleRange({ from, to });
+      } catch (e) {}
+
+      // Show lines for this selected trade
+      clearPriceLines();
+      addLine(trade.entry, '#ffffff', 'ENTRY', LightweightCharts.LineStyle.Solid);
+      if (trade.exit) {
+        addLine(trade.exit, trade.result === 'WIN' ? '#26a69a' : '#ef5350', trade.exitReason || 'EXIT');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
     function renderDashboard(data) {
+      latestData = data;
       const st = data.stats || {};
       document.getElementById('live-price').textContent = data.lastPrice ? `$${fmtNum(data.lastPrice)}` : '--';
       document.getElementById('updated-at').textContent = fmtThaiTime(data.updatedAt) + ' น.';
@@ -217,6 +405,9 @@
         card.textContent = '🔍 บอทกำลังสแกนหาจุด Bearish BOS + Gap บน M15...';
       }
 
+      // Render Candlestick Chart
+      renderCandleChart(data);
+
       // Equity Curve
       if (eqSeries && Array.isArray(data.equityCurve) && data.equityCurve.length > 0) {
         const seen = new Set();
@@ -232,7 +423,7 @@
         eqChart.timeScale().fitContent();
       }
 
-      // Recent Trades
+      // Recent Trades (Clickable to zoom chart)
       const trades = data.trades || [];
       document.getElementById('trade-count-badge').textContent = `${trades.length} ไม้`;
       const listEl = document.getElementById('trades-list');
@@ -241,10 +432,10 @@
         return;
       }
 
-      listEl.innerHTML = trades.slice(0, 30).map(t => {
+      listEl.innerHTML = trades.slice(0, 30).map((t, idx) => {
         const isWin = t.result === 'WIN';
         return `
-          <div class="p-2.5 rounded-xl bg-tvBg border border-tvBorder flex items-center justify-between gap-2">
+          <div data-trade-idx="${idx}" class="trade-item cursor-pointer active:scale-[0.98] transition p-2.5 rounded-xl bg-tvBg hover:bg-tvBorder/60 border border-tvBorder flex items-center justify-between gap-2">
             <div>
               <div class="flex items-center gap-1.5">
                 <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-tvRed/20 text-tvRed">SELL</span>
@@ -264,6 +455,13 @@
           </div>
         `;
       }).join('');
+
+      listEl.querySelectorAll('.trade-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const i = Number(el.getAttribute('data-trade-idx'));
+          if (trades[i]) focusTradeOnChart(trades[i]);
+        });
+      });
     }
 
     async function loadData() {
@@ -283,9 +481,12 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
-      initEquityChart();
+      initCharts();
       loadData();
       document.getElementById('btn-refresh').addEventListener('click', loadData);
+      document.getElementById('btn-fit-chart').addEventListener('click', () => {
+        if (latestData) renderCandleChart(latestData);
+      });
       setInterval(loadData, 60000);
     });
   </script>
