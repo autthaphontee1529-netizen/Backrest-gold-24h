@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#131722" />
   <title>XAUUSD 3-Year Backtest — BOS • LQ • GAP • REJECT</title>
   <script src="https://cdn.tailwindcss.com"></script>
@@ -12,337 +12,327 @@
       theme: {
         extend: {
           colors: {
-            tvBg: '#131722',
-            tvPanel: '#2a2e39',
-            tvBorder: '#1e222d',
-            tvBlue: '#2962ff',
-            tvGreen: '#26a69a',
-            tvRed: '#ef5350',
-            tvText: '#d1d4dc',
-            tvMuted: '#787b86',
-          },
-        },
-      },
+            tvBg: '#131722', tvPanel: '#1e222d', tvBorder: '#2a2e39',
+            tvBlue: '#2962ff', tvGreen: '#26a69a', tvRed: '#ef5350',
+            tvText: '#d1d4dc', tvMuted: '#787b86'
+          }
+        }
+      }
     };
   </script>
   <style>
-    body {
-      background-color: #131722;
-      color: #d1d4dc;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    }
+    body { background-color: #131722; color: #d1d4dc; font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
   </style>
 </head>
-<body class="min-h-screen p-3 md:p-6">
-  <div class="max-w-6xl mx-auto space-y-4">
+<body class="min-h-screen pb-10">
+  <div class="max-w-md mx-auto px-3.5 pt-4 space-y-3.5">
+
     <!-- HEADER -->
-    <header class="bg-tvPanel border border-tvBorder rounded-xl p-4 flex flex-wrap items-center justify-between gap-2">
+    <header class="flex items-start justify-between gap-2">
       <div>
-        <h1 class="text-lg md:text-xl font-bold text-white">XAUUSD 3-Year Backtest (M15 SMC)</h1>
-        <p class="text-xs text-tvMuted">Bearish BOS → Sweep LQ ($$) → Gap (FVG &gt; LQ) → Reject Candle</p>
+        <h1 class="text-lg font-bold text-white tracking-tight">Backtest ย้อนหลัง 3 ปี</h1>
+        <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+          <span class="px-2 py-0.5 rounded bg-tvBlue/20 border border-tvBlue/50 text-[10px] font-mono font-bold text-blue-300">M15</span>
+          <span class="px-2 py-0.5 rounded bg-tvRed/15 border border-tvRed/40 text-[10px] font-bold text-tvRed">SELL ONLY</span>
+          <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300">Gap &gt; LQ + Reject</span>
+        </div>
       </div>
-      <div class="text-right text-xs text-tvMuted">
-        <div>ช่วงข้อมูล: <span id="bt-range" class="text-white font-mono">-</span></div>
-        <div>Spread: <span id="bt-spread" class="text-amber-300 font-mono font-semibold">-</span></div>
-      </div>
+      <a href="./index.html" class="shrink-0 h-9 px-3 rounded-xl bg-tvPanel border border-tvBorder text-xs font-semibold text-white flex items-center">
+        ← บอท 24/7
+      </a>
     </header>
 
-    <!-- STATS GRID -->
-    <section class="grid grid-cols-2 md:grid-cols-5 gap-3">
-      <div class="bg-tvPanel border border-tvBorder rounded-xl p-3">
-        <div class="text-xs text-tvMuted">Net Profit</div>
-        <div id="st-np" class="text-xl font-bold font-mono mt-1">$0.00</div>
+    <!-- INFO BAR -->
+    <div class="p-3 rounded-2xl bg-tvPanel border border-tvBorder flex items-center justify-between text-xs">
+      <div>
+        <span class="text-tvMuted block text-[10px]">ช่วงเวลาข้อมูล</span>
+        <b id="bt-range" class="text-white font-mono">กำลังโหลด...</b>
       </div>
-      <div class="bg-tvPanel border border-tvBorder rounded-xl p-3">
-        <div class="text-xs text-tvMuted">Win Rate</div>
-        <div id="st-wr" class="text-xl font-bold font-mono text-white mt-1">0.0%</div>
+      <div class="text-right">
+        <span class="text-tvMuted block text-[10px]">Spread จำลอง</span>
+        <b id="bt-spread" class="text-amber-300 font-mono">--</b>
       </div>
-      <div class="bg-tvPanel border border-tvBorder rounded-xl p-3">
-        <div class="text-xs text-tvMuted">ชนะ / แพ้ (W/L)</div>
-        <div id="st-wl" class="text-xl font-bold font-mono text-white mt-1">0 / 0</div>
+    </div>
+
+    <!-- TRADE INSPECTOR CHART -->
+    <section id="chart-section" class="p-3 rounded-2xl bg-tvPanel border border-tvBorder">
+      <div class="flex items-center justify-between mb-2">
+        <div>
+          <span class="text-xs font-bold text-white">กราฟตรวจสอบจุดเข้า-ออก (M15)</span>
+          <div id="chart-title" class="text-[10px] text-tvMuted">แตะไม้ใดก็ได้ด้านล่างเพื่อโหลดกราฟของไม้นั้น</div>
+        </div>
       </div>
-      <div class="bg-tvPanel border border-tvBorder rounded-xl p-3">
-        <div class="text-xs text-tvMuted">Profit Factor</div>
-        <div id="st-pf" class="text-xl font-bold font-mono text-white mt-1">0.00</div>
-      </div>
-      <div class="bg-tvPanel border border-tvBorder rounded-xl p-3 col-span-2 md:col-span-1">
-        <div class="text-xs text-tvMuted">Max Drawdown</div>
-        <div id="st-dd" class="text-xl font-bold font-mono text-tvRed mt-1">0.00%</div>
+      <div id="trade-chart" class="w-full h-[270px] rounded-xl overflow-hidden bg-tvBg"></div>
+      <div class="flex items-center gap-3 mt-2 text-[10px] text-tvMuted flex-wrap">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-white"></span> Entry</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvGreen"></span> TP</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvRed"></span> SL (Spz)</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-400"></span> GAP</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-cyan-400"></span> LQ ($$)</span>
       </div>
     </section>
 
-    <!-- TRADE INSPECTOR CHART -->
-    <section id="chart-section" class="bg-tvPanel border border-tvBorder rounded-xl p-3.5">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div id="chart-title" class="text-sm font-semibold text-white">ตารางตรวจสอบจุดเข้า-ออก (M15)</div>
-        <div class="text-[11px] text-tvMuted">คลิกที่รายการออเดอร์ด้านล่างเพื่อดูกราฟแท่งเทียนและระดับราคา</div>
+    <!-- 2x2 STATS -->
+    <section class="grid grid-cols-2 gap-2.5">
+      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+        <div class="text-xs text-tvMuted">Win Rate</div>
+        <div id="st-wr" class="text-2xl font-mono font-bold text-white mt-1">0.0%</div>
+        <div id="st-wl" class="text-[11px] text-tvMuted mt-0.5">ชนะ 0 / แพ้ 0</div>
       </div>
-      <div id="trade-chart" class="w-full h-[270px] rounded-lg overflow-hidden bg-tvBg"></div>
+      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+        <div class="text-xs text-tvMuted">Net Profit</div>
+        <div id="st-np" class="text-2xl font-mono font-bold text-tvGreen mt-1">$0.00</div>
+        <div id="st-bal" class="text-[11px] text-tvMuted mt-0.5">พอร์ตจบ: $1,000</div>
+      </div>
+      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+        <div class="text-xs text-tvMuted">Total Trades</div>
+        <div id="st-tot" class="text-2xl font-mono font-bold text-white mt-1">0</div>
+        <div id="st-pf" class="text-[11px] text-tvMuted mt-0.5">Profit Factor: 0.00</div>
+      </div>
+      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+        <div class="text-xs text-tvMuted">Max Drawdown</div>
+        <div id="st-dd" class="text-2xl font-mono font-bold text-tvRed mt-1">0.0%</div>
+        <div class="text-[11px] text-tvMuted mt-0.5">Risk $50 / ไม้ (RR 1:2)</div>
+      </div>
     </section>
 
     <!-- EQUITY CURVE -->
-    <section class="bg-tvPanel border border-tvBorder rounded-xl p-3.5">
-      <div class="text-xs font-semibold text-white mb-2">กราฟการเติบโตของพอร์ต (Equity Curve)</div>
-      <div id="eq-chart" class="w-full h-[170px] rounded-lg overflow-hidden bg-tvBg"></div>
+    <section class="p-3 rounded-2xl bg-tvPanel border border-tvBorder">
+      <div class="text-xs font-bold text-white mb-2">กราฟการเติบโตของพอร์ต 3 ปี (Equity Curve)</div>
+      <div id="eq-chart" class="w-full h-[160px] rounded-xl overflow-hidden bg-tvBg"></div>
     </section>
 
     <!-- MONTHLY BREAKDOWN -->
-    <section class="bg-tvPanel border border-tvBorder rounded-xl p-3.5">
-      <h2 class="text-sm font-semibold text-white mb-2">สรุปรายเดือน / ขนาดทุนรวมต่อเดือน</h2>
-      <div class="max-h-56 overflow-auto">
+    <section class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+      <h2 class="text-sm font-bold text-white mb-2">สรุปกำไร/ขาดทุนรายเดือน</h2>
+      <div class="max-h-56 overflow-y-auto">
         <table class="w-full text-xs font-mono">
-          <thead>
-            <tr class="text-tvMuted border-b border-tvBorder">
+          <thead class="text-tvMuted border-b border-tvBorder">
+            <tr>
               <th class="text-left py-1.5">เดือน</th>
-              <th class="text-center py-1.5">วิน (W/L)</th>
+              <th class="text-center py-1.5">ไม้ (W/L)</th>
               <th class="text-right py-1.5">กำไรสุทธิ</th>
             </tr>
           </thead>
-          <tbody id="monthly-body"></tbody>
+          <tbody id="monthly-body" class="divide-y divide-tvBorder/50"></tbody>
         </table>
       </div>
     </section>
 
-    <!-- TRADES LIST -->
-    <section class="bg-tvPanel border border-tvBorder rounded-xl p-3.5">
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h2 class="text-sm font-semibold text-white">ประวัติออเดอร์ทั้งหมด</h2>
-        <div class="flex items-center gap-1.5">
-          <button data-filter="ALL" class="filter-btn px-2.5 py-1 rounded bg-tvBlue text-white text-xs font-semibold">ทั้งหมด</button>
-          <button data-filter="WIN" class="filter-btn px-2.5 py-1 rounded bg-tvBg text-tvMuted border border-tvBorder text-xs">WIN</button>
-          <button data-filter="LOSS" class="filter-btn px-2.5 py-1 rounded bg-tvBg text-tvMuted border border-tvBorder text-xs">LOSS</button>
+    <!-- ALL TRADES LIST -->
+    <section class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
+      <div class="flex items-center justify-between mb-2.5 gap-2">
+        <h2 class="text-sm font-bold text-white">รายการเทรดทั้งหมด (แตะดูกราฟ)</h2>
+        <div class="flex gap-1">
+          <button data-filter="ALL" class="filter-btn px-2 py-1 rounded bg-tvBlue text-[10px] font-bold text-white">ทั้งหมด</button>
+          <button data-filter="WIN" class="filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvGreen">WIN</button>
+          <button data-filter="LOSS" class="filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvRed">LOSS</button>
         </div>
       </div>
-      <div id="trades-list" class="space-y-2"></div>
+      <div id="trades-list" class="space-y-2 max-h-[450px] overflow-y-auto pr-1">
+        <div class="py-6 text-center text-xs text-tvMuted">กำลังโหลดผลแบ็กเทส...</div>
+      </div>
     </section>
+
   </div>
 
   <script>
-    const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    let backtestData = null;
-    let currentFilter = 'ALL';
-    let tradeChart = null;
-    let candleSeries = null;
+    const UTC7 = 7 * 3600;
+    const MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+    let eqChart, eqSeries, tradeChart, candleSeries;
     let priceLines = [];
+    let allTrades = [];
+    let currentFilter = 'ALL';
 
-    function pad2(n) {
-      return String(n).padStart(2, '0');
-    }
-
+    function pad2(n) { return n < 10 ? '0' + n : String(n); }
     function fmtTime(sec) {
-      const d = new Date(sec * 1000);
-      return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+      if (!sec) return '--';
+      const d = new Date((sec + UTC7) * 1000);
+      return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(-2)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
     }
-
-    function fmtNum(n) {
-      return Number(n || 0).toLocaleString('en-US', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      });
-    }
+    function fmtNum(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
     function initCharts() {
       const tEl = document.getElementById('trade-chart');
       tradeChart = LightweightCharts.createChart(tEl, {
-        width: tEl.clientWidth,
-        height: 270,
+        width: tEl.clientWidth, height: 270,
         layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
         grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
         rightPriceScale: { borderColor: '#2a2e39' },
-        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
+        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false }
       });
       candleSeries = tradeChart.addCandlestickSeries({
-        upColor: '#26a69a',
-        downColor: '#ef5350',
-        borderVisible: false,
-        wickUpColor: '#26a69a',
-        wickDownColor: '#ef5350',
+        upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
       });
 
       const eEl = document.getElementById('eq-chart');
-      const eqChart = LightweightCharts.createChart(eEl, {
-        width: eEl.clientWidth,
-        height: 170,
+      eqChart = LightweightCharts.createChart(eEl, {
+        width: eEl.clientWidth, height: 160,
         layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
         grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
         rightPriceScale: { borderColor: '#2a2e39' },
-        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false },
+        timeScale: { borderColor: '#2a2e39', timeVisible: false }
       });
-      const eqSeries = eqChart.addAreaSeries({
-        lineColor: '#2962ff',
-        topColor: 'rgba(41, 98, 255, 0.35)',
-        bottomColor: 'rgba(41, 98, 255, 0.02)',
-        lineWidth: 2,
+      eqSeries = eqChart.addAreaSeries({
+        lineColor: '#26a69a', topColor: 'rgba(38,166,154,0.35)', bottomColor: 'rgba(38,166,154,0)', lineWidth: 2
       });
-      if (backtestData && Array.isArray(backtestData.equityCurve)) {
-        eqSeries.setData(backtestData.equityCurve);
-        eqChart.timeScale().fitContent();
-      }
+
+      window.addEventListener('resize', () => {
+        tradeChart.applyOptions({ width: tEl.clientWidth });
+        eqChart.applyOptions({ width: eEl.clientWidth });
+      });
     }
 
-    function clearPriceLines() {
-      for (const line of priceLines) {
-        candleSeries.removePriceLine(line);
-      }
+    function clearLines() {
+      for (const l of priceLines) { try { candleSeries.removePriceLine(l); } catch(e){} }
       priceLines = [];
     }
-
-    function addLine(price, color, lineStyle, title) {
-      if (typeof price !== 'number' || Number.isNaN(price)) return;
-      const line = candleSeries.createPriceLine({
-        price,
-        color,
-        lineWidth: 1,
-        lineStyle,
-        axisLabelVisible: true,
-        title,
-      });
-      priceLines.push(line);
+    function addLine(price, color, title, style = LightweightCharts.LineStyle.Dashed) {
+      if (!price) return;
+      priceLines.push(candleSeries.createPriceLine({ price: Number(price), color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
     }
 
-    async function inspectTrade(trade) {
-      const spVal = Number(backtestData?.config?.spread ?? 0.4);
-      const spPoints = Math.round(spVal * 100);
-      document.getElementById('chart-title').textContent =
-        `${trade.side} ${trade.result} (${trade.pnl >= 0 ? '+' : ''}$${fmtNum(trade.pnl)}) • เข้า ${fmtTime(trade.entryTime)} UTC`;
-      document.getElementById('chart-section').scrollIntoView({ behavior: 'smooth' });
+    async function fetchKlinesForTrade(startMs, endMs) {
+      const bases = ['https://data-api.binance.vision/api/v3/klines', 'https://api.binance.com/api/v3/klines'];
+      for (const b of bases) {
+        try {
+          const r = await fetch(`${b}?symbol=PAXGUSDT&interval=15m&startTime=${startMs}&endTime=${endMs}&limit=200`);
+          if (r.ok) {
+            const rows = await r.json();
+            if (Array.isArray(rows) && rows.length) return rows;
+          }
+        } catch(e) {}
+      }
+      return [];
+    }
+
+    async function inspectTrade(t) {
+      const titleEl = document.getElementById('chart-title');
+      titleEl.textContent = `กำลังโหลดกราฟ M15 ช่วง ${fmtTime(t.entryTime)}...`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
 
       try {
-        const symbol = backtestData?.config?.symbol || 'PAXGUSDT';
-        const interval = backtestData?.config?.interval || '15m';
-        const startMs = (trade.entryTime - 40 * 15 * 60) * 1000;
-        const endMs = ((trade.exitTime || trade.entryTime) + 25 * 15 * 60) * 1000;
-        const url = `https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${interval}&startTime=${startMs}&endTime=${endMs}&limit=200`;
-        const res = await fetch(url);
-        const rows = await res.json();
-        const candles = rows.map((r) => ({
-          time: Math.floor(r[0] / 1000),
-          open: parseFloat(r[1]),
-          high: parseFloat(r[2]),
-          low: parseFloat(r[3]),
-          close: parseFloat(r[4]),
+        const startMs = (t.entryTime - 40 * 15 * 60) * 1000;
+        const endMs = ((t.exitTime || t.entryTime) + 25 * 15 * 60) * 1000;
+        const rows = await fetchKlinesForTrade(startMs, endMs);
+        const candles = rows.map(r => ({
+          time: Math.floor(r[0] / 1000) + UTC7,
+          open: parseFloat(r[1]), high: parseFloat(r[2]), low: parseFloat(r[3]), close: parseFloat(r[4])
         }));
 
         candleSeries.setData(candles);
-        clearPriceLines();
-
-        addLine(trade.entry, '#2962ff', LightweightCharts.LineStyle.Solid, `Entry ${trade.entry.toFixed(2)}`);
-        addLine(trade.sl, '#ef5350', LightweightCharts.LineStyle.Dashed, `SL (Sp${spPoints}) ${trade.sl.toFixed(2)}`);
-        addLine(trade.tp, '#26a69a', LightweightCharts.LineStyle.Dashed, `TP ${trade.tp.toFixed(2)}`);
-        addLine(trade.lqLevel, '#f59e0b', LightweightCharts.LineStyle.Dotted, `LQ ${Number(trade.lqLevel).toFixed(2)}`);
-        addLine(trade.fvgBottom, '#a855f7', LightweightCharts.LineStyle.Dotted, `Gap ${Number(trade.fvgBottom).toFixed(2)}`);
-
+        const isWin = t.result === 'WIN';
         candleSeries.setMarkers([
-          {
-            time: trade.entryTime,
-            position: 'aboveBar',
-            color: trade.result === 'WIN' ? '#26a69a' : '#ef5350',
-            shape: 'arrowDown',
-            text: `${trade.side} (${trade.result})`,
-          },
+          { time: t.entryTime + UTC7, position: 'aboveBar', color: '#ef5350', shape: 'arrowDown', text: `SELL @${t.entry.toFixed(1)}` },
+          { time: t.exitTime + UTC7, position: isWin ? 'belowBar' : 'aboveBar', color: isWin ? '#26a69a' : '#ef5350', shape: 'circle', text: t.exitReason }
         ]);
-        tradeChart.timeScale().fitContent();
-      } catch (e) {
-        console.error('Inspect trade error:', e);
-      }
-    }
 
-    function renderMonthly() {
-      const tbody = document.getElementById('monthly-body');
-      const rows = backtestData.monthly || [];
-      tbody.innerHTML = rows
-        .map((m) => {
-          const color = m.pnl >= 0 ? 'text-tvGreen' : 'text-tvRed';
-          const sign = m.pnl >= 0 ? '+' : '-';
-          return `<tr class="border-b border-tvBorder/60">
-            <td class="py-1.5 text-white">${m.month}</td>
-            <td class="py-1.5 text-center text-tvMuted">${m.wins}W / ${m.losses}L</td>
-            <td class="py-1.5 text-right font-semibold ${color}">${sign}$${fmtNum(Math.abs(m.pnl))}</td>
-          </tr>`;
-        })
-        .join('');
+        clearLines();
+        addLine(t.entry, '#ffffff', 'ENTRY', LightweightCharts.LineStyle.Solid);
+        addLine(t.tp, '#26a69a', 'TP (1:2)');
+        addLine(t.sl, '#ef5350', 'SL (Spz)');
+        addLine(t.fvgBottom, '#f59e0b', 'GAP');
+        addLine(t.lqLevel, '#22d3ee', 'LQ ($$)');
+
+        tradeChart.timeScale().fitContent();
+        titleEl.textContent = `SELL ${fmtTime(t.entryTime)} → ${t.exitReason} (${t.pnl >= 0 ? '+' : '-'}$${Math.abs(t.pnl)})`;
+      } catch (e) {
+        titleEl.textContent = 'โหลดกราฟไม่สำเร็จ ลองแตะใหม่อีกครั้ง';
+      }
     }
 
     function renderTradesList() {
       const listEl = document.getElementById('trades-list');
-      const allTrades = backtestData.trades || [];
-      const filtered = currentFilter === 'ALL' ? allTrades : allTrades.filter((t) => t.result === currentFilter);
-
+      const filtered = currentFilter === 'ALL' ? allTrades : allTrades.filter(t => t.result === currentFilter);
       if (!filtered.length) {
-        listEl.innerHTML = `<div class="py-6 text-center text-xs text-tvMuted">ไม่พบรายการออเดอร์ในหมวดนี้</div>`;
+        listEl.innerHTML = `<div class="py-6 text-center text-xs text-tvMuted">ไม่มีรายการเทรดในหมวดนี้</div>`;
         return;
       }
-
-      listEl.innerHTML = '';
-      for (const t of filtered.slice(0, 150)) {
+      listEl.innerHTML = filtered.slice(0, 200).map((t, i) => {
         const isWin = t.result === 'WIN';
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className =
-          'w-full text-left bg-tvBg hover:bg-tvPanel/70 border border-tvBorder rounded-lg p-2.5 flex items-center justify-between gap-2 transition';
-        item.innerHTML = `
-          <div>
-            <div class="text-xs font-semibold text-white">
-              <span class="px-1.5 py-0.5 rounded text-[10px] mr-1.5 ${isWin ? 'bg-tvGreen/20 text-tvGreen' : 'bg-tvRed/20 text-tvRed'}">${t.result}</span>
-              ${t.side} • ${fmtTime(t.entryTime)} UTC
+        return `
+          <div data-idx="${i}" class="bt-item cursor-pointer p-2.5 rounded-xl bg-tvBg hover:bg-tvBorder/60 border border-tvBorder flex items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-1.5">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-tvRed/20 text-tvRed">SELL</span>
+                <span class="text-xs font-mono font-bold text-white">${fmtNum(t.entry)} → ${fmtNum(t.exit)}</span>
+                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${isWin ? 'bg-tvGreen/20 text-tvGreen' : 'bg-tvRed/20 text-tvRed'}">${t.exitReason}</span>
+              </div>
+              <div class="text-[10px] font-mono text-tvMuted mt-0.5">${fmtTime(t.entryTime)}</div>
             </div>
-            <div class="text-[11px] text-tvMuted font-mono mt-0.5">
-              Entry ${t.entry.toFixed(2)} | SL ${t.sl.toFixed(2)} | TP ${t.tp.toFixed(2)}
+            <div class="text-right font-mono shrink-0">
+              <div class="text-xs font-bold ${isWin ? 'text-tvGreen' : 'text-tvRed'}">${t.pnl >= 0 ? '+' : '-'}$${fmtNum(Math.abs(t.pnl))}</div>
+              <div class="text-[10px] text-tvMuted">LQ ${fmtNum(t.lqLevel)}</div>
             </div>
-          </div>
-          <div class="text-right font-mono text-xs font-bold ${t.pnl >= 0 ? 'text-tvGreen' : 'text-tvRed'}">
-            ${t.pnl >= 0 ? '+' : '-'}$${fmtNum(Math.abs(t.pnl))}
           </div>
         `;
-        item.addEventListener('click', () => inspectTrade(t));
-        listEl.appendChild(item);
-      }
+      }).join('');
+
+      listEl.querySelectorAll('.bt-item').forEach(el => {
+        el.addEventListener('click', () => {
+          const item = filtered[Number(el.getAttribute('data-idx'))];
+          if (item) inspectTrade(item);
+        });
+      });
     }
 
     async function loadBacktest() {
       try {
-        const res = await fetch(`./backtest_3y.json?t=${Date.now()}`);
-        if (!res.ok) throw new Error('No file');
+        const res = await fetch('./backtest_3y.json?t=' + Date.now());
+        if (!res.ok) throw new Error('no file');
         const data = await res.json();
-        backtestData = data;
-        const st = data.stats || {};
+        const st = data.stats;
 
-        document.getElementById('bt-range').textContent = `${fmtTime(data.startTime).slice(0, 10)} → ${fmtTime(data.endTime).slice(0, 10)}`;
-        const sp = Number(data.config?.spread ?? 0.4);
-        document.getElementById('bt-spread').textContent = `${sp.toFixed(2)} (${Math.round(sp * 100)} จุด)`;
+        document.getElementById('bt-range').textContent = `${fmtTime(data.startTime).slice(0,9)} — ${fmtTime(data.endTime).slice(0,9)}`;
+        document.getElementById('bt-spread').textContent = `$${(data.config.spread || 0).toFixed(2)} (${Math.round((data.config.spread || 0)*100)} pt)`;
 
-        document.getElementById('st-wr').textContent = `${Number(st.winRate || 0).toFixed(1)}%`;
-        document.getElementById('st-wl').textContent = `${st.wins || 0} / ${st.losses || 0}`;
-
-        const np = Number(st.netProfit || 0);
+        document.getElementById('st-wr').textContent = `${st.winRate.toFixed(1)}%`;
+        document.getElementById('st-wl').textContent = `ชนะ ${st.wins} / แพ้ ${st.losses}`;
         const npEl = document.getElementById('st-np');
-        npEl.textContent = `${np >= 0 ? '+' : '-'}$${fmtNum(Math.abs(np))}`;
-        npEl.className = `text-xl font-bold font-mono mt-1 ${np >= 0 ? 'text-tvGreen' : 'text-tvRed'}`;
+        npEl.textContent = `${st.netProfit >= 0 ? '+' : '-'}$${fmtNum(Math.abs(st.netProfit))}`;
+        npEl.className = `text-2xl font-mono font-bold mt-1 ${st.netProfit >= 0 ? 'text-tvGreen' : 'text-tvRed'}`;
+        document.getElementById('st-bal').textContent = `พอร์ตจบ: $${fmtNum(data.balance)}`;
+        document.getElementById('st-tot').textContent = st.totalTrades;
+        document.getElementById('st-pf').textContent = `Profit Factor: ${st.profitFactor.toFixed(2)}`;
+        document.getElementById('st-dd').textContent = `-${st.maxDrawdownPct.toFixed(1)}%`;
 
-        document.getElementById('st-pf').textContent = Number(st.profitFactor || 0).toFixed(2);
-        document.getElementById('st-dd').textContent = `${Number(st.maxDrawdownPct || 0).toFixed(2)}%`;
+        const seen = new Set();
+        const pts = [];
+        for (const p of (data.equityCurve || [])) {
+          if (!seen.has(p.time)) { seen.add(p.time); pts.push({ time: p.time + UTC7, value: p.value }); }
+        }
+        pts.sort((a,b) => a.time - b.time);
+        eqSeries.setData(pts);
+        eqChart.timeScale().fitContent();
 
-        initCharts();
-        renderMonthly();
+        document.getElementById('monthly-body').innerHTML = (data.monthly || []).map(m => `
+          <tr>
+            <td class="py-1.5 text-white">${m.month}</td>
+            <td class="py-1.5 text-center text-tvMuted">${m.trades} (${m.wins}/${m.losses})</td>
+            <td class="py-1.5 text-right font-bold ${m.pnl >= 0 ? 'text-tvGreen' : 'text-tvRed'}">${m.pnl >= 0 ? '+' : '-'}$${fmtNum(Math.abs(m.pnl))}</td>
+          </tr>
+        `).join('');
+
+        allTrades = data.trades || [];
         renderTradesList();
-      } catch (err) {
+        if (allTrades.length > 0) inspectTrade(allTrades[0]);
+      } catch (e) {
         document.getElementById('trades-list').innerHTML = `
           <div class="py-6 text-center text-xs text-tvMuted">
-            ยังไม่มีไฟล์ <span class="font-mono text-white">backtest_3y.json</span><br/>
-            ให้ไปที่แท็บ <span class="text-white font-semibold">Actions</span> → เลือก <span class="text-white font-semibold">Gold M15 Backtest 3 Years</span> → กด <span class="text-white font-semibold">Run workflow</span> ครับ
+            ยังไม่มีไฟล์ <b class="text-white">backtest_3y.json</b><br/>
+            ไปที่แท็บ <b>Actions</b> -> เลือก <b>Gold M15 Backtest 3 Years</b> -> กด <b>Run workflow</b> ครับ
           </div>`;
       }
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      initCharts();
       loadBacktest();
-      document.querySelectorAll('.filter-btn').forEach((btn) => {
+      document.querySelectorAll('.filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           currentFilter = btn.getAttribute('data-filter');
-          document.querySelectorAll('.filter-btn').forEach((b) => {
-            b.className = 'filter-btn px-2.5 py-1 rounded bg-tvBg text-tvMuted border border-tvBorder text-xs';
-          });
-          btn.className = 'filter-btn px-2.5 py-1 rounded bg-tvBlue text-white text-xs font-semibold';
+          document.querySelectorAll('.filter-btn').forEach(b => b.className = 'filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvText');
+          btn.className = 'filter-btn px-2 py-1 rounded bg-tvBlue text-[10px] font-bold text-white';
           renderTradesList();
         });
       });
