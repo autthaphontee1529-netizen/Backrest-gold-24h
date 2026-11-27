@@ -1,0 +1,30 @@
+name: Gold M15 Backtest 3 Years
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run 3-Year Backtest
+        run: node backtest_3y.js
+
+      - name: Commit backtest_3y.json
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add backtest_3y.json
+          git diff --staged --quiet || git commit -m "Update 3-year backtest results"
+          git push
