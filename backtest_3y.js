@@ -1,31 +1,32 @@
 const fs = require('fs');
 
-// ================= CONFIG =================
+// ================= CONFIG (BUY ONLY) =================
 const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
-const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00)
-const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00) [ไม่มีกันทุน BE]
+const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00) เหนือจุดเข้า BUY
+const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00) ใต้จุดเข้า BUY [ไม่มีกันทุน BE]
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01 ($1.00 ขยับ = $1.00 กำไร/ขาดทุน)
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
-const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
+const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด Bullish BOS (แท่ง M15)
 
-// Day (D1) -> H4 -> H1 Upstream Gate Config
-const D1_MIN_BODY_RATIO = 0.80;  // Day จบแดงเนื้อเต็ม >= 80% ของความยาวแท่ง
-const D1_SIGNAL_VALID_HOURS = 48;// อายุสัญญาณ Day จบแดง 80% (ชั่วโมง)
+// Day (D1) -> H4 -> H1 Upstream Gate Config (ฝั่ง BUY)
+const D1_MIN_BODY_RATIO = 0.80;  // Day จบเขียวเนื้อเต็ม >= 80% ของความยาวแท่ง
+const D1_SIGNAL_VALID_HOURS = 48;// อายุสัญญาณ Day จบเขียว 80% (ชั่วโมง)
 
-const H4_MIN_BODY_RATIO = 0.80;  // H4 จบแดงเนื้อเต็ม >= 80% ของความยาวแท่ง
-const H4_SIGNAL_VALID_HOURS = 24;// อายุสัญญาณ H4 จบแดง 80% (ชั่วโมง)
+const H4_MIN_BODY_RATIO = 0.80;  // H4 จบเขียวเนื้อเต็ม >= 80% ของความยาวแท่ง
+const H4_SIGNAL_VALID_HOURS = 24;// อายุสัญญาณ H4 จบเขียว 80% (ชั่วโมง)
 
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 จบแดงกินเขียว หลังครบเงื่อนไข Day + H4 (ชั่วโมง)
+const H1_MIN_BODY_RATIO = 0.80;  // กรณี H1 เขียวจบเต็มเนื้อ: เนื้อเทียนเขียว >= 80% ของความยาวแท่ง
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 หลังครบเงื่อนไข Day + H4 (ชั่วโมง)
 
-// RSI Filter Config
+// RSI Filter Config (ฝั่ง BUY: โซนล่าง หรือ โซนกลางหักหัวขึ้น)
 const RSI_PERIOD = 14;
-const RSI_UPPER = 70;            // โซนบน (>= 70)
-const RSI_MID_MIN = 50;          // ขอบล่างโซนกลาง (50 - 70 ต้องหักหัวลง rsi < prevRsi)
-// ==========================================
+const RSI_LOWER = 30;            // โซนล่าง (<= 30)
+const RSI_MID_MAX = 50;          // ขอบบนโซนกลาง (30 - 50 ต้องหักหัวขึ้น rsi > prevRsi)
+// =====================================================
 
 const ENDPOINTS = [
   'https://api.binance.com/api/v3/klines',
@@ -114,17 +115,17 @@ function aggregateCandles(m15Candles, periodSec) {
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-// หาเวลาปิดแท่งที่จบแดง >= minBodyRatio
-function computeBearishBodyCloseTimes(candles, periodSec, minBodyRatio) {
+// หาเวลาปิดแท่งที่จบเขียวเนื้อเต็ม >= minBodyRatio
+function computeBullishBodyCloseTimes(candles, periodSec, minBodyRatio) {
   const times = [];
   for (let i = 0; i < candles.length; i++) {
     const b = candles[i];
     const range = b.high - b.low;
     if (range <= 0) continue;
-    const isRed = b.close < b.open;
-    const bodyRatio = (b.open - b.close) / range;
-    if (isRed && bodyRatio >= minBodyRatio) {
-      times.push(b.time + periodSec); // เวลาปิดแท่งสมบูรณ์
+    const isGreen = b.close > b.open;
+    const bodyRatio = (b.close - b.open) / range;
+    if (isGreen && bodyRatio >= minBodyRatio) {
+      times.push(b.time + periodSec);
     }
   }
   return times;
@@ -141,22 +142,28 @@ function hasRecentSignal(times, currentTimeSec, validHours) {
   return false;
 }
 
-// หาเวลาปิดแท่ง H1 ที่จบแดงกินเขียว (Bearish Engulfing) หลังมี Day จบแดง 80% และ H4 จบแดง 80%
-function computeH1EngulfTriggerTimes(h1Candles, d1Times, h4Times) {
+// หาเวลาปิดแท่ง H1 ที่: (เขียวกินแดงเต็มเนื้อ) OR (เขียวจบเต็มเนื้อ) หลังมี Day จบเขียว 80% และ H4 จบเขียว 80%
+function computeH1TriggerTimes(h1Candles, d1Times, h4Times) {
   const triggers = [];
   for (let i = 1; i < h1Candles.length; i++) {
     const prev = h1Candles[i - 1];
     const curr = h1Candles[i];
     const h1CloseTime = curr.time + 3600;
 
-    const prevGreen = prev.close > prev.open;
-    const currRed = curr.close < curr.open;
-    const engulfBody = (curr.open >= prev.close) && (curr.close <= prev.open);
+    const currGreen = curr.close > curr.open;
+    if (!currGreen) continue;
+
+    // 1. เขียวกินแดงเต็มเนื้อ (Full Bullish Body Engulfing)
+    const prevRed = prev.close < prev.open;
+    const fullBullishEngulf = prevRed && (curr.open <= prev.close) && (curr.close >= prev.open);
+
+    // 2. เขียวจบเต็มเนื้อ (Bullish Full Body Candle)
+    const range = curr.high - curr.low;
+    const bodyRatio = range > 0 ? (curr.close - curr.open) / range : 0;
+    const greenFullBody = bodyRatio >= H1_MIN_BODY_RATIO;
 
     if (
-      prevGreen &&
-      currRed &&
-      engulfBody &&
+      (fullBullishEngulf || greenFullBody) &&
       hasRecentSignal(d1Times, h1CloseTime, D1_SIGNAL_VALID_HOURS) &&
       hasRecentSignal(h4Times, h1CloseTime, H4_SIGNAL_VALID_HOURS)
     ) {
@@ -193,14 +200,14 @@ function calculateRSIArray(candles, period = 14) {
   return rsi;
 }
 
-function passRsiCondition(rsiArr, idx) {
+function passRsiBuyCondition(rsiArr, idx) {
   const curr = rsiArr[idx];
   const prev = rsiArr[idx - 1];
   if (curr === null || prev === null) return false;
 
-  const inUpperZone = curr >= RSI_UPPER;
-  const inMidTurningDown = (curr >= RSI_MID_MIN && curr < RSI_UPPER && curr < prev);
-  return inUpperZone || inMidTurningDown;
+  const inLowerZone = curr <= RSI_LOWER;
+  const inMidTurningUp = (curr > RSI_LOWER && curr <= RSI_MID_MAX && curr > prev);
+  return inLowerZone || inMidTurningUp;
 }
 
 function isSwingHigh(candles, idx, lb) {
@@ -221,15 +228,15 @@ function isSwingLow(candles, idx, lb) {
   return true;
 }
 
-function isRejectionCandle(c, spzHigh) {
-  if (c.close >= spzHigh) return false;
+function isBullishRejectionCandle(c, demandLow) {
+  if (c.close <= demandLow) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
-  const bodyTop = Math.max(c.open, c.close);
-  const upperWick = c.high - bodyTop;
-  const hasLongUpperWick = (upperWick / range) >= 0.40;
-  const isBearishClose = c.close < c.open;
-  return hasLongUpperWick || isBearishClose;
+  const bodyBottom = Math.min(c.open, c.close);
+  const lowerWick = bodyBottom - c.low;
+  const hasLongLowerWick = (lowerWick / range) >= 0.40;
+  const isBullishClose = c.close > c.open;
+  return hasLongLowerWick || isBullishClose;
 }
 
 function runBacktest(candles) {
@@ -238,11 +245,11 @@ function runBacktest(candles) {
   const h4Candles = aggregateCandles(candles, 4 * 3600);
   const h1Candles = aggregateCandles(candles, 3600);
 
-  const d1Times = computeBearishBodyCloseTimes(d1Candles, 24 * 3600, D1_MIN_BODY_RATIO);
-  const h4Times = computeBearishBodyCloseTimes(h4Candles, 4 * 3600, H4_MIN_BODY_RATIO);
-  const h1Triggers = computeH1EngulfTriggerTimes(h1Candles, d1Times, h4Times);
+  const d1Times = computeBullishBodyCloseTimes(d1Candles, 24 * 3600, D1_MIN_BODY_RATIO);
+  const h4Times = computeBullishBodyCloseTimes(h4Candles, 4 * 3600, H4_MIN_BODY_RATIO);
+  const h1Triggers = computeH1TriggerTimes(h1Candles, d1Times, h4Times);
 
-  console.log(`สัญญาณ Day จบแดง >=80%: ${d1Times.length} | H4 จบแดง >=80%: ${h4Times.length} | H1 แดงกินเขียวครบเงื่อนไข: ${h1Triggers.length}`);
+  console.log(`สัญญาณ Day จบเขียว >=80%: ${d1Times.length} | H4 จบเขียว >=80%: ${h4Times.length} | H1 (เขียวกินแดงเต็มเนื้อ หรือ เขียวจบเต็มเนื้อ): ${h1Triggers.length}`);
 
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
@@ -271,17 +278,17 @@ function runBacktest(candles) {
       let exitPrice = null;
       let exitReason = null;
 
-      if (c.high >= openTrade.sl) {
+      if (c.low <= openTrade.sl) {
         exitPrice = openTrade.sl;
         exitReason = 'SL';
-      } else if (c.low <= openTrade.tp) {
+      } else if (c.high >= openTrade.tp) {
         exitPrice = openTrade.tp;
         exitReason = 'TP';
       }
 
       if (exitReason) {
         const isWin = exitReason === 'TP';
-        const priceDiff = openTrade.entry - exitPrice;
+        const priceDiff = exitPrice - openTrade.entry;
         const pnl = priceDiff * (LOT_SIZE * 100);
         balance += pnl;
         if (balance > peakBalance) peakBalance = balance;
@@ -305,21 +312,21 @@ function runBacktest(candles) {
     }
 
     if (pendingSetup) {
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= pendingSetup.spzHigh) {
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.low <= pendingSetup.demandLow) {
         pendingSetup = null;
       } else {
-        if (!pendingSetup.sweptLq && c.high > pendingSetup.lqLevel) {
+        if (!pendingSetup.sweptLq && c.low < pendingSetup.lqLevel) {
           pendingSetup.sweptLq = true;
         }
 
-        if (pendingSetup.sweptLq && c.high >= pendingSetup.fvgBottom) {
-          if (isRejectionCandle(c, pendingSetup.spzHigh) && passRsiCondition(rsiArr, i)) {
-            const entry = c.close - SPREAD;
-            const sl = entry + SL_POINTS;
-            const tp = entry - TP_POINTS;
+        if (pendingSetup.sweptLq && c.low <= pendingSetup.fvgTop) {
+          if (isBullishRejectionCandle(c, pendingSetup.demandLow) && passRsiBuyCondition(rsiArr, i)) {
+            const entry = c.close + SPREAD;
+            const sl = entry - SL_POINTS;
+            const tp = entry + TP_POINTS;
 
             openTrade = {
-              side: 'SELL',
+              side: 'BUY',
               lot: LOT_SIZE,
               entry,
               sl,
@@ -327,8 +334,8 @@ function runBacktest(candles) {
               rsi: Number(rsiArr[i].toFixed(1)),
               entryTime: c.time,
               lqLevel: pendingSetup.lqLevel,
-              fvgBottom: pendingSetup.fvgBottom,
-              spzHigh: pendingSetup.spzHigh
+              fvgTop: pendingSetup.fvgTop,
+              demandLow: pendingSetup.demandLow
             };
             pendingSetup = null;
             continue;
@@ -337,17 +344,16 @@ function runBacktest(candles) {
       }
     }
 
-    // เงื่อนไขต้นทาง: Day จบแดง 80% + H4 จบแดง 80% + H1 จบแดงกินเขียว -> ค่อยเริ่มท่าเทรด M15
-    if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingHigh.idx < i) {
-      if (c.close < lastSwingLow.price && i > lastSwingLow.idx && hasRecentSignal(h1Triggers, c.time, H1_SIGNAL_VALID_HOURS)) {
-        const spzHigh = lastSwingHigh.price;
+    if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingLow.idx < i) {
+      if (c.close > lastSwingHigh.price && i > lastSwingHigh.idx && hasRecentSignal(h1Triggers, c.time, H1_SIGNAL_VALID_HOURS)) {
+        const demandLow = lastSwingLow.price;
 
         const fvgs = [];
-        for (let k = Math.max(lastSwingHigh.idx + 2, 2); k <= i; k++) {
-          if (candles[k - 2].low > candles[k].high) {
-            const fvgBottom = candles[k].high;
-            const fvgTop = candles[k - 2].low;
-            if (fvgBottom < spzHigh) {
+        for (let k = Math.max(lastSwingLow.idx + 2, 2); k <= i; k++) {
+          if (candles[k - 2].high < candles[k].low) {
+            const fvgBottom = candles[k - 2].high;
+            const fvgTop = candles[k].low;
+            if (fvgTop > demandLow) {
               fvgs.push({ bottom: fvgBottom, top: fvgTop, idx: k });
             }
           }
@@ -358,17 +364,17 @@ function runBacktest(candles) {
 
           let lqLevel = null;
           for (let k = chosenGap.idx + 1; k < i; k++) {
-            if (candles[k].high < chosenGap.bottom) {
-              if (lqLevel === null || candles[k].high > lqLevel) {
-                lqLevel = candles[k].high;
+            if (candles[k].low > chosenGap.top) {
+              if (lqLevel === null || candles[k].low < lqLevel) {
+                lqLevel = candles[k].low;
               }
             }
           }
 
-          if (lqLevel !== null && chosenGap.bottom > lqLevel) {
+          if (lqLevel !== null && chosenGap.top < lqLevel) {
             pendingSetup = {
               bosIdx: i,
-              spzHigh,
+              demandLow,
               fvgBottom: chosenGap.bottom,
               fvgTop: chosenGap.top,
               lqLevel,
@@ -376,7 +382,7 @@ function runBacktest(candles) {
             };
           }
         }
-        lastSwingLow = null;
+        lastSwingHigh = null;
       }
     }
   }
@@ -407,12 +413,12 @@ function runBacktest(candles) {
   return {
     updatedAt: Math.floor(Date.now() / 1000),
     config: {
-      symbol: SYMBOL, interval: INTERVAL, years: YEARS,
+      symbol: SYMBOL, interval: INTERVAL, years: YEARS, side: 'BUY',
       spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS, lot: LOT_SIZE,
-      rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN,
+      rsiPeriod: RSI_PERIOD, rsiLower: RSI_LOWER, rsiMidMax: RSI_MID_MAX,
       d1MinBodyRatio: D1_MIN_BODY_RATIO, d1ValidHours: D1_SIGNAL_VALID_HOURS,
       h4MinBodyRatio: H4_MIN_BODY_RATIO, h4ValidHours: H4_SIGNAL_VALID_HOURS,
-      h1ValidHours: H1_SIGNAL_VALID_HOURS, breakeven: false
+      h1MinBodyRatio: H1_MIN_BODY_RATIO, h1ValidHours: H1_SIGNAL_VALID_HOURS, breakeven: false
     },
     candleCount: candles.length,
     startTime: candles[0].time,
@@ -431,7 +437,7 @@ function runBacktest(candles) {
     const candles = await fetchHistoricalCandles(YEARS);
     const result = runBacktest(candles);
     fs.writeFileSync('backtest_3y.json', JSON.stringify(result));
-    console.log('=== BACKTEST 3 YEARS COMPLETE ===');
+    console.log('=== BACKTEST 3 YEARS (BUY ONLY) COMPLETE ===');
     console.log(`Total Trades: ${result.stats.totalTrades} | Win Rate: ${result.stats.winRate.toFixed(1)}% | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
   } catch (err) {
     console.error('Backtest Error:', err);
