@@ -12,10 +12,14 @@ const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
 
-// H4 & H1 Upstream Gate Config
-const H4_MIN_BODY_RATIO = 0.65;  // H4 แดงเนื้อเต็ม (สัดส่วนเนื้อเทียนแดง >= 65% ของความยาวแท่ง)
-const H4_SIGNAL_VALID_HOURS = 24;// อายุสัญญาณ H4 แดงเนื้อเต็ม (ชั่วโมง)
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกินเขียว หลังมี H4 แดงเนื้อเต็ม (ชั่วโมง)
+// Day (D1) -> H4 -> H1 Upstream Gate Config
+const D1_MIN_BODY_RATIO = 0.80;  // Day จบแดงเนื้อเต็ม >= 80% ของความยาวแท่ง
+const D1_SIGNAL_VALID_HOURS = 48;// อายุสัญญาณ Day จบแดง 80% (ชั่วโมง)
+
+const H4_MIN_BODY_RATIO = 0.80;  // H4 จบแดงเนื้อเต็ม >= 80% ของความยาวแท่ง
+const H4_SIGNAL_VALID_HOURS = 24;// อายุสัญญาณ H4 จบแดง 80% (ชั่วโมง)
+
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 จบแดงกินเขียว หลังครบเงื่อนไข Day + H4 (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -110,26 +114,26 @@ function aggregateCandles(m15Candles, periodSec) {
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-// หาเวลาที่แท่ง H4 ปิดเป็นแท่งแดงเนื้อเต็ม
-function computeH4FullBearishCloseTimes(h4Candles) {
+// หาเวลาปิดแท่งที่จบแดง >= minBodyRatio
+function computeBearishBodyCloseTimes(candles, periodSec, minBodyRatio) {
   const times = [];
-  for (let i = 0; i < h4Candles.length; i++) {
-    const b = h4Candles[i];
+  for (let i = 0; i < candles.length; i++) {
+    const b = candles[i];
     const range = b.high - b.low;
     if (range <= 0) continue;
     const isRed = b.close < b.open;
     const bodyRatio = (b.open - b.close) / range;
-    if (isRed && bodyRatio >= H4_MIN_BODY_RATIO) {
-      times.push(b.time + 4 * 3600); // เวลาปิดแท่ง H4 สมบูรณ์
+    if (isRed && bodyRatio >= minBodyRatio) {
+      times.push(b.time + periodSec); // เวลาปิดแท่งสมบูรณ์
     }
   }
   return times;
 }
 
-function hasRecentH4FullRed(h4Times, currentTimeSec) {
-  const maxAge = H4_SIGNAL_VALID_HOURS * 3600;
-  for (let i = h4Times.length - 1; i >= 0; i--) {
-    const t = h4Times[i];
+function hasRecentSignal(times, currentTimeSec, validHours) {
+  const maxAge = validHours * 3600;
+  for (let i = times.length - 1; i >= 0; i--) {
+    const t = times[i];
     if (t <= currentTimeSec) {
       return (currentTimeSec - t) <= maxAge;
     }
@@ -137,8 +141,8 @@ function hasRecentH4FullRed(h4Times, currentTimeSec) {
   return false;
 }
 
-// หาเวลาที่แท่ง H1 เกิดแดงกินเขียว (Bearish Engulfing) หลังจากมี H4 แดงเนื้อเต็ม
-function computeH1EngulfTriggerTimes(h1Candles, h4Times) {
+// หาเวลาปิดแท่ง H1 ที่จบแดงกินเขียว (Bearish Engulfing) หลังมี Day จบแดง 80% และ H4 จบแดง 80%
+function computeH1EngulfTriggerTimes(h1Candles, d1Times, h4Times) {
   const triggers = [];
   for (let i = 1; i < h1Candles.length; i++) {
     const prev = h1Candles[i - 1];
@@ -149,22 +153,17 @@ function computeH1EngulfTriggerTimes(h1Candles, h4Times) {
     const currRed = curr.close < curr.open;
     const engulfBody = (curr.open >= prev.close) && (curr.close <= prev.open);
 
-    if (prevGreen && currRed && engulfBody && hasRecentH4FullRed(h4Times, h1CloseTime)) {
+    if (
+      prevGreen &&
+      currRed &&
+      engulfBody &&
+      hasRecentSignal(d1Times, h1CloseTime, D1_SIGNAL_VALID_HOURS) &&
+      hasRecentSignal(h4Times, h1CloseTime, H4_SIGNAL_VALID_HOURS)
+    ) {
       triggers.push(h1CloseTime);
     }
   }
   return triggers;
-}
-
-function hasActiveH1Trigger(triggers, currentTimeSec) {
-  const maxAgeSec = H1_SIGNAL_VALID_HOURS * 3600;
-  for (let i = triggers.length - 1; i >= 0; i--) {
-    const t = triggers[i];
-    if (t <= currentTimeSec) {
-      return (currentTimeSec - t) <= maxAgeSec;
-    }
-  }
-  return false;
 }
 
 function calculateRSIArray(candles, period = 14) {
@@ -235,11 +234,15 @@ function isRejectionCandle(c, spzHigh) {
 
 function runBacktest(candles) {
   const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
+  const d1Candles = aggregateCandles(candles, 24 * 3600);
   const h4Candles = aggregateCandles(candles, 4 * 3600);
   const h1Candles = aggregateCandles(candles, 3600);
-  const h4Times = computeH4FullBearishCloseTimes(h4Candles);
-  const h1Triggers = computeH1EngulfTriggerTimes(h1Candles, h4Times);
-  console.log(`พบสัญญาณ H4 แดงเนื้อเต็ม ${h4Times.length} ครั้ง | H1 แดงกินเขียวหลัง H4 ${h1Triggers.length} ครั้ง`);
+
+  const d1Times = computeBearishBodyCloseTimes(d1Candles, 24 * 3600, D1_MIN_BODY_RATIO);
+  const h4Times = computeBearishBodyCloseTimes(h4Candles, 4 * 3600, H4_MIN_BODY_RATIO);
+  const h1Triggers = computeH1EngulfTriggerTimes(h1Candles, d1Times, h4Times);
+
+  console.log(`สัญญาณ Day จบแดง >=80%: ${d1Times.length} | H4 จบแดง >=80%: ${h4Times.length} | H1 แดงกินเขียวครบเงื่อนไข: ${h1Triggers.length}`);
 
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
@@ -268,7 +271,6 @@ function runBacktest(candles) {
       let exitPrice = null;
       let exitReason = null;
 
-      // ไม่มีกันทุน (BE) — ออกที่ SL 500 จุด หรือ TP 1,000 จุดเท่านั้น
       if (c.high >= openTrade.sl) {
         exitPrice = openTrade.sl;
         exitReason = 'SL';
@@ -335,9 +337,9 @@ function runBacktest(candles) {
       }
     }
 
-    // เงื่อนไขเริ่มเข้าออเดอร์: H4 แดงเนื้อเต็ม -> H1 แดงกินเขียว -> แล้วค่อยเริ่มท่าเทรด M15
+    // เงื่อนไขต้นทาง: Day จบแดง 80% + H4 จบแดง 80% + H1 จบแดงกินเขียว -> ค่อยเริ่มท่าเทรด M15
     if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingHigh.idx < i) {
-      if (c.close < lastSwingLow.price && i > lastSwingLow.idx && hasActiveH1Trigger(h1Triggers, c.time)) {
+      if (c.close < lastSwingLow.price && i > lastSwingLow.idx && hasRecentSignal(h1Triggers, c.time, H1_SIGNAL_VALID_HOURS)) {
         const spzHigh = lastSwingHigh.price;
 
         const fvgs = [];
@@ -408,6 +410,7 @@ function runBacktest(candles) {
       symbol: SYMBOL, interval: INTERVAL, years: YEARS,
       spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS, lot: LOT_SIZE,
       rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN,
+      d1MinBodyRatio: D1_MIN_BODY_RATIO, d1ValidHours: D1_SIGNAL_VALID_HOURS,
       h4MinBodyRatio: H4_MIN_BODY_RATIO, h4ValidHours: H4_SIGNAL_VALID_HOURS,
       h1ValidHours: H1_SIGNAL_VALID_HOURS, breakeven: false
     },
