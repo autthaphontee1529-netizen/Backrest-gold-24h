@@ -4,8 +4,10 @@ const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const LIMIT = 1000;
 const SPREAD = 0.40;
-const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00) เหนือจุดเข้า BUY
-const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00) ใต้จุดเข้า BUY [ไม่มีกันทุน BE]
+const SL_SWING_BUFFER = 0.20;    // เผื่อระยะใต้สวิงล่าสุด ($0.20 = 20 จุด)
+const MIN_RISK_POINTS = 0.50;    // ระยะความเสี่ยงขั้นต่ำ ($0.50 = 50 จุด)
+const MAX_RISK_POINTS = 10.00;   // ลิมิต SL สูงสุดไม่เกิน $10.00 (1,000 จุด ที่ Lot 0.01 = ขาดทุนไม่เกิน $10.00/ไม้)
+const RR_RATIO = 2.0;            // TP อัตราส่วน Risk:Reward 1 : 2
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;
 const SWING_LOOKBACK = 3;
@@ -284,6 +286,7 @@ function simulate(candles) {
   const equityCurve = [{ time: candles[0].time, value: balance }];
   let lastSwingHigh = null;
   let lastSwingLow = null;
+  let latestSwingLowPrice = null;
   let openTrade = null;
   let pendingSetup = null;
 
@@ -291,7 +294,10 @@ function simulate(candles) {
     const c = candles[i];
     const checkIdx = i - SWING_LOOKBACK;
     if (isSwingHigh(candles, checkIdx, SWING_LOOKBACK)) lastSwingHigh = { idx: checkIdx, price: candles[checkIdx].high };
-    if (isSwingLow(candles, checkIdx, SWING_LOOKBACK)) lastSwingLow = { idx: checkIdx, price: candles[checkIdx].low };
+    if (isSwingLow(candles, checkIdx, SWING_LOOKBACK)) {
+      lastSwingLow = { idx: checkIdx, price: candles[checkIdx].low };
+      latestSwingLowPrice = candles[checkIdx].low;
+    }
 
     if (openTrade) {
       let exitPrice = null, exitReason = null;
@@ -315,7 +321,8 @@ function simulate(candles) {
     }
 
     if (pendingSetup) {
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.low < pendingSetup.demandLow - SL_POINTS) {
+      const swingRef = latestSwingLowPrice !== null ? latestSwingLowPrice : pendingSetup.demandLow;
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.low < (swingRef - MAX_RISK_POINTS)) {
         pendingSetup = null;
       } else {
         if (c.low < pendingSetup.lqLevel) pendingSetup.sweptLq = true;
@@ -343,10 +350,21 @@ function simulate(candles) {
             passRsiBuyPattern(rsiArr, i)
           ) {
             const entry = c.close + SPREAD;
-            const sl = entry - SL_POINTS;
-            const tp = entry + TP_POINTS;
+            const rawSwingLow = latestSwingLowPrice !== null ? latestSwingLowPrice : pendingSetup.demandLow;
+            let sl = rawSwingLow - SL_SWING_BUFFER;
+
+            if (sl >= entry - MIN_RISK_POINTS) {
+              sl = entry - MIN_RISK_POINTS;
+            } else if (entry - sl > MAX_RISK_POINTS) {
+              sl = entry - MAX_RISK_POINTS;
+            }
+
+            const riskPoints = entry - sl;
+            const tp = entry + (riskPoints * RR_RATIO);
+
             openTrade = {
               side: 'BUY', lot: LOT_SIZE, entry, sl, tp,
+              swingLowRef: rawSwingLow, riskPoints: Number(riskPoints.toFixed(2)), rr: RR_RATIO,
               bestZone: bestZone.name, zoneScore: bestZone.totalScore,
               vpStrength: Number(bestZone.vpStrength.toFixed(2)),
               dojiRepeats: pendingSetup.dojiRepeats,
@@ -418,5 +436,5 @@ function simulate(candles) {
   const candles = await fetchCandles();
   const data = simulate(candles);
   fs.writeFileSync('data.json', JSON.stringify(data, null, 2));
-  console.log(`Updated data.json (BUY ONLY - 4-POINT FILTER) | Trades: ${data.stats.totalTrades} | Balance: $${data.balance}`);
+  console.log(`Updated data.json (BUY ONLY - SL BELOW SWING LOW <= $10, TP RR 1:2) | Trades: ${data.stats.totalTrades} | Balance: $${data.balance}`);
 })();
