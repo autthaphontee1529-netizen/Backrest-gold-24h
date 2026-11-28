@@ -2,7 +2,7 @@ const fs = require('fs');
 
 const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
-const LIMIT = 500;
+const LIMIT = 1000;              // ดึง 1,000 แท่ง M15 (~250 แท่ง H1) เพื่อหาโซน H1 ได้แม่นขึ้น
 const SPREAD = 0.40;
 const SL_BUFFER = 3.00;          // เผื่อเหนือ Spz อีก 300 จุด ($3.00)
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
@@ -10,6 +10,10 @@ const INITIAL_BALANCE = 1000;
 const RR = 2.0;
 const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
+
+// H1 Upstream Filter Config
+const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวรับ/แนวต้าน/Spz บน H1 ($3.00 = 300 จุด)
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนโซน (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -51,6 +55,77 @@ async function fetchCandles() {
     }
   }
   throw lastErr;
+}
+
+function buildH1Candles(m15Candles) {
+  const h1Map = new Map();
+  for (const c of m15Candles) {
+    const h1Time = Math.floor(c.time / 3600) * 3600;
+    if (!h1Map.has(h1Time)) {
+      h1Map.set(h1Time, { time: h1Time, open: c.open, high: c.high, low: c.low, close: c.close });
+    } else {
+      const bar = h1Map.get(h1Time);
+      if (c.high > bar.high) bar.high = c.high;
+      if (c.low < bar.low) bar.low = c.low;
+      bar.close = c.close;
+    }
+  }
+  return Array.from(h1Map.values()).sort((a, b) => a.time - b.time);
+}
+
+function computeH1TriggerTimes(h1Candles) {
+  const zones = [];
+  const triggers = [];
+
+  for (let i = 3; i < h1Candles.length - 3; i++) {
+    const check = i - 3;
+    if (check >= 3) {
+      const h = h1Candles[check].high;
+      let isHigh = true;
+      for (let j = check - 3; j <= check + 3; j++) {
+        if (j !== check && h1Candles[j].high >= h) { isHigh = false; break; }
+      }
+      if (isHigh) zones.push({ type: 'RES_SPZ', price: h });
+
+      const l = h1Candles[check].low;
+      let isLow = true;
+      for (let j = check - 3; j <= check + 3; j++) {
+        if (j !== check && h1Candles[j].low <= l) { isLow = false; break; }
+      }
+      if (isLow) zones.push({ type: 'SUP', price: l });
+    }
+
+    const prev = h1Candles[i - 1];
+    const curr = h1Candles[i];
+
+    const prevGreen = prev.close > prev.open;
+    const currRed = curr.close < curr.open;
+    const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
+
+    if (prevGreen && currRed && fullEngulf && zones.length > 0) {
+      const recentZones = zones.slice(-60);
+      const testHigh = Math.max(curr.high, prev.high);
+      const testLow = Math.min(curr.low, prev.low);
+
+      const hitZone = recentZones.some(z => {
+        const touchHigh = Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
+        const touchLow = Math.abs(testLow - z.price) <= H1_ZONE_TOLERANCE;
+        return touchHigh || touchLow;
+      });
+
+      if (hitZone) triggers.push(curr.time + 3600);
+    }
+  }
+  return triggers;
+}
+
+function hasActiveH1Trigger(triggers, currentTimeSec) {
+  const maxAgeSec = H1_SIGNAL_VALID_HOURS * 3600;
+  for (let i = triggers.length - 1; i >= 0; i--) {
+    const t = triggers[i];
+    if (t <= currentTimeSec) return (currentTimeSec - t) <= maxAgeSec;
+  }
+  return false;
 }
 
 function calculateRSIArray(candles, period = 14) {
@@ -116,6 +191,8 @@ function isRejectionCandle(c, slLimit) {
 
 function simulate(candles) {
   const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
+  const h1Candles = buildH1Candles(candles);
+  const h1Triggers = computeH1TriggerTimes(h1Candles);
 
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
@@ -175,7 +252,7 @@ function simulate(candles) {
     }
 
     if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingHigh.idx < i) {
-      if (c.close < lastSwingLow.price && i > lastSwingLow.idx) {
+      if (c.close < lastSwingLow.price && i > lastSwingLow.idx && hasActiveH1Trigger(h1Triggers, c.time)) {
         const spzHigh = lastSwingHigh.price;
         const fvgs = [];
         for (let k = Math.max(lastSwingHigh.idx + 2, 2); k <= i; k++) {
