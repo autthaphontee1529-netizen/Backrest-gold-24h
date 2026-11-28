@@ -5,10 +5,10 @@ const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
-const SL_BUFFER = 3.00;          // เผื่อเหนือ Spz อีก 300 จุด ($3.00)
+const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00)
+const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00)
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01 ($1.00 ขยับ = $1.00 กำไร/ขาดทุน)
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
-const RR = 2.0;                  // Risk:Reward 1:2
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
 
@@ -46,7 +46,9 @@ async function fetchKlinesChunk(startTime, endTime) {
         throw new Error(`HTTP ${res.status} (${base}): ${bodyText.slice(0, 120)}`);
       }
       const data = await res.json();
-      if (!Array.isArray(data)) throw new Error(`Invalid JSON from ${base}`);
+      if (!Array.isArray(data)) {
+        throw new Error(`Invalid JSON from ${base}`);
+      }
       return data.map(r => ({
         time: Math.floor(r[0] / 1000),
         open: parseFloat(r[1]),
@@ -111,11 +113,10 @@ function buildH1Candles(m15Candles) {
 
 // หาจังหวะ H1 เกิดแท่งแดงกลืนเขียวแบบเต็มแท่ง + ชนแนวรับ/แนวต้าน/Spz บน H1
 function computeH1TriggerTimes(h1Candles) {
-  const zones = []; // เก็บแนวรับ / แนวต้าน / Spz บน H1
-  const triggers = []; // เก็บเวลา (วินาที) ที่แท่ง H1 ปิดยืนยันเงื่อนไขต้นทาง
+  const zones = [];
+  const triggers = [];
 
   for (let i = 3; i < h1Candles.length - 3; i++) {
-    // บันทึก Swing High (แนวต้าน / Spz) และ Swing Low (แนวรับ) บน H1 ที่ยืนยันแล้ว
     const check = i - 3;
     if (check >= 3) {
       const h = h1Candles[check].high;
@@ -136,13 +137,11 @@ function computeH1TriggerTimes(h1Candles) {
     const prev = h1Candles[i - 1];
     const curr = h1Candles[i];
 
-    // 1. แท่งก่อนหน้าเป็นแท่งเขียว และแท่งปัจจุบันเป็นแท่งแดงกลืนเขียวแบบเต็มแท่ง
     const prevGreen = prev.close > prev.open;
     const currRed = curr.close < curr.open;
     const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
 
     if (prevGreen && currRed && fullEngulf && zones.length > 0) {
-      // 2. เช็กว่าชุดแท่งกลับตัวนี้ชนแนวรับ / แนวต้าน / Spz บน H1 (ย้อนหลัง 60 แท่ง H1 ล่าสุด)
       const recentZones = zones.slice(-60);
       const testHigh = Math.max(curr.high, prev.high);
       const testLow = Math.min(curr.low, prev.low);
@@ -154,7 +153,6 @@ function computeH1TriggerTimes(h1Candles) {
       });
 
       if (hitZone) {
-        // เวลาที่แท่ง H1 ปิดสมบูรณ์ (curr.time + 3600)
         triggers.push(curr.time + 3600);
       }
     }
@@ -228,8 +226,8 @@ function isSwingLow(candles, idx, lb) {
   return true;
 }
 
-function isRejectionCandle(c, slLimit) {
-  if (c.close >= slLimit) return false;
+function isRejectionCandle(c, spzHigh) {
+  if (c.close >= spzHigh) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
   const bodyTop = Math.max(c.open, c.close);
@@ -306,8 +304,7 @@ function runBacktest(candles) {
     }
 
     if (pendingSetup) {
-      const hardSl = pendingSetup.spzHigh + SL_BUFFER;
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= hardSl) {
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= pendingSetup.spzHigh) {
         pendingSetup = null;
       } else {
         if (!pendingSetup.sweptLq && c.high > pendingSetup.lqLevel) {
@@ -315,26 +312,23 @@ function runBacktest(candles) {
         }
 
         if (pendingSetup.sweptLq && c.high >= pendingSetup.fvgBottom) {
-          if (isRejectionCandle(c, hardSl) && passRsiCondition(rsiArr, i)) {
+          if (isRejectionCandle(c, pendingSetup.spzHigh) && passRsiCondition(rsiArr, i)) {
             const entry = c.close - SPREAD;
-            const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
-            const riskDist = sl - entry;
+            const sl = entry + SL_POINTS; // ตั้ง SL 500 จุด ($5.00) เหนือจุดเข้า
+            const tp = entry - TP_POINTS; // ตั้ง TP 1,000 จุด ($10.00) ต่ำกว่าจุดเข้า
 
-            if (riskDist > 0.5) {
-              const tp = entry - (riskDist * RR);
-              openTrade = {
-                side: 'SELL',
-                lot: LOT_SIZE,
-                entry,
-                sl,
-                tp,
-                rsi: Number(rsiArr[i].toFixed(1)),
-                entryTime: c.time,
-                lqLevel: pendingSetup.lqLevel,
-                fvgBottom: pendingSetup.fvgBottom,
-                spzHigh: pendingSetup.spzHigh
-              };
-            }
+            openTrade = {
+              side: 'SELL',
+              lot: LOT_SIZE,
+              entry,
+              sl,
+              tp,
+              rsi: Number(rsiArr[i].toFixed(1)),
+              entryTime: c.time,
+              lqLevel: pendingSetup.lqLevel,
+              fvgBottom: pendingSetup.fvgBottom,
+              spzHigh: pendingSetup.spzHigh
+            };
             pendingSetup = null;
             continue;
           }
@@ -342,7 +336,6 @@ function runBacktest(candles) {
       }
     }
 
-    // เงื่อนไขต้นทาง: ต้องมี H1 แดงกลืนเขียวเต็มแท่ง + ชนแนวรับ/แนวต้าน/Spz ก่อนถึงจะเริ่มท่าเทรด M15
     if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingHigh.idx < i) {
       if (c.close < lastSwingLow.price && i > lastSwingLow.idx && hasActiveH1Trigger(h1Triggers, c.time)) {
         const spzHigh = lastSwingHigh.price;
@@ -413,7 +406,7 @@ function runBacktest(candles) {
     updatedAt: Math.floor(Date.now() / 1000),
     config: {
       symbol: SYMBOL, interval: INTERVAL, years: YEARS,
-      spread: SPREAD, slBuffer: SL_BUFFER, lot: LOT_SIZE, rr: RR,
+      spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS, lot: LOT_SIZE,
       rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN,
       h1ZoneTolerance: H1_ZONE_TOLERANCE, h1ValidHours: H1_SIGNAL_VALID_HOURS
     },

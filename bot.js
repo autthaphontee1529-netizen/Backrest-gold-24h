@@ -2,12 +2,12 @@ const fs = require('fs');
 
 const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
-const LIMIT = 1000;              // ดึง 1,000 แท่ง M15 (~250 แท่ง H1) เพื่อหาโซน H1 ได้แม่นขึ้น
+const LIMIT = 1000;
 const SPREAD = 0.40;
-const SL_BUFFER = 3.00;          // เผื่อเหนือ Spz อีก 300 จุด ($3.00)
+const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00)
+const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00)
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;
-const RR = 2.0;
 const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
 
@@ -181,11 +181,12 @@ function isSwingLow(candles, idx, lb) {
   return true;
 }
 
-function isRejectionCandle(c, slLimit) {
-  if (c.close >= slLimit) return false;
+function isRejectionCandle(c, spzHigh) {
+  if (c.close >= spzHigh) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
-  const upperWick = c.high - Math.max(c.open, c.close);
+  const bodyTop = Math.max(c.open, c.close);
+  const upperWick = c.high - bodyTop;
   return (upperWick / range) >= 0.40 || c.close < c.open;
 }
 
@@ -233,18 +234,15 @@ function simulate(candles) {
     }
 
     if (pendingSetup) {
-      const hardSl = pendingSetup.spzHigh + SL_BUFFER;
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= hardSl) {
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= pendingSetup.spzHigh) {
         pendingSetup = null;
       } else {
         if (!pendingSetup.sweptIdm && c.high > pendingSetup.lqLevel) pendingSetup.sweptIdm = true;
-        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, hardSl) && passRsiCondition(rsiArr, i)) {
+        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, pendingSetup.spzHigh) && passRsiCondition(rsiArr, i)) {
           const entry = c.close - SPREAD;
-          const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
-          const riskDist = sl - entry;
-          if (riskDist > 0.5) {
-            openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp: entry - riskDist * RR, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
-          }
+          const sl = entry + SL_POINTS; // ตั้ง SL 500 จุด ($5.00)
+          const tp = entry - TP_POINTS; // ตั้ง TP 1,000 จุด ($10.00)
+          openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
           pendingSetup = null;
           continue;
         }
