@@ -1,6 +1,6 @@
 {
-  "updatedAt": 1795824885,
-  "lastPrice": 3655.15,
+  "updatedAt": 1795852642,
+  "lastPrice": 3650.6,
   "balance": 1000,
   "openTrade": null,
   "pendingSetup": null,
@@ -15,7 +15,7 @@
   },
   "equityCurve": [
     {
-      "time": 1795374900,
+      "time": 1794952800,
       "value": 1000
     }
   ],
