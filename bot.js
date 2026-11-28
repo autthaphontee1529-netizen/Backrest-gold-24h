@@ -11,6 +11,11 @@ const RR = 2.0;
 const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
 
+// RSI Filter Config
+const RSI_PERIOD = 14;
+const RSI_UPPER = 70;            // โซนบน (>= 70)
+const RSI_MID_MIN = 50;          // ขอบล่างโซนกลาง (50 - 70 ต้องหักหัวลง rsi < prevRsi)
+
 const ENDPOINTS = [
   'https://api.binance.com/api/v3/klines',
   'https://data-api.binance.vision/api/v3/klines',
@@ -48,6 +53,43 @@ async function fetchCandles() {
   throw lastErr;
 }
 
+function calculateRSIArray(candles, period = 14) {
+  const rsi = new Array(candles.length).fill(null);
+  if (candles.length <= period) return rsi;
+
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += Math.abs(diff);
+  }
+
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  rsi[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+
+  for (let i = period + 1; i < candles.length; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? Math.abs(diff) : 0;
+    avgGain = ((avgGain * (period - 1)) + gain) / period;
+    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
+    rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+  }
+  return rsi;
+}
+
+function passRsiCondition(rsiArr, idx) {
+  const curr = rsiArr[idx];
+  const prev = rsiArr[idx - 1];
+  if (curr === null || prev === null) return false;
+
+  const inUpperZone = curr >= RSI_UPPER;
+  const inMidTurningDown = (curr >= RSI_MID_MIN && curr < RSI_UPPER && curr < prev);
+  return inUpperZone || inMidTurningDown;
+}
+
 function isSwingHigh(candles, idx, lb) {
   const h = candles[idx].high;
   for (let i = idx - lb; i <= idx + lb; i++) {
@@ -73,6 +115,8 @@ function isRejectionCandle(c, slLimit) {
 }
 
 function simulate(candles) {
+  const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
+
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
   let maxDrawdownPct = 0;
@@ -84,7 +128,7 @@ function simulate(candles) {
   let openTrade = null;
   let pendingSetup = null;
 
-  for (let i = SWING_LOOKBACK * 2; i < candles.length; i++) {
+  for (let i = Math.max(SWING_LOOKBACK * 2, RSI_PERIOD + 1); i < candles.length; i++) {
     const c = candles[i];
     const checkIdx = i - SWING_LOOKBACK;
     if (isSwingHigh(candles, checkIdx, SWING_LOOKBACK)) lastSwingHigh = { idx: checkIdx, price: candles[checkIdx].high };
@@ -117,12 +161,12 @@ function simulate(candles) {
         pendingSetup = null;
       } else {
         if (!pendingSetup.sweptIdm && c.high > pendingSetup.lqLevel) pendingSetup.sweptIdm = true;
-        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, hardSl)) {
+        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, hardSl) && passRsiCondition(rsiArr, i)) {
           const entry = c.close - SPREAD;
           const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
           const riskDist = sl - entry;
           if (riskDist > 0.5) {
-            openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp: entry - riskDist * RR, entryTime: c.time };
+            openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp: entry - riskDist * RR, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
           }
           pendingSetup = null;
           continue;

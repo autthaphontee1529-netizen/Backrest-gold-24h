@@ -11,6 +11,11 @@ const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 const RR = 2.0;                  // Risk:Reward 1:2
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
+
+// RSI Filter Config
+const RSI_PERIOD = 14;
+const RSI_UPPER = 70;            // โซนบน (>= 70)
+const RSI_MID_MIN = 50;          // ขอบล่างโซนกลาง (50 - 70 ต้องหักหัวลง rsi < prevRsi)
 // ==========================================
 
 const ENDPOINTS = [
@@ -37,7 +42,9 @@ async function fetchKlinesChunk(startTime, endTime) {
         throw new Error(`HTTP ${res.status} (${base}): ${bodyText.slice(0, 120)}`);
       }
       const data = await res.json();
-      if (!Array.isArray(data)) throw new Error(`Invalid JSON from ${base}`);
+      if (!Array.isArray(data)) {
+        throw new Error(`Invalid JSON from ${base}`);
+      }
       return data.map(r => ({
         time: Math.floor(r[0] / 1000),
         open: parseFloat(r[1]),
@@ -82,6 +89,43 @@ async function fetchHistoricalCandles(years) {
   return sorted;
 }
 
+function calculateRSIArray(candles, period = 14) {
+  const rsi = new Array(candles.length).fill(null);
+  if (candles.length <= period) return rsi;
+
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += Math.abs(diff);
+  }
+
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  rsi[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+
+  for (let i = period + 1; i < candles.length; i++) {
+    const diff = candles[i].close - candles[i - 1].close;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? Math.abs(diff) : 0;
+    avgGain = ((avgGain * (period - 1)) + gain) / period;
+    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
+    rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
+  }
+  return rsi;
+}
+
+function passRsiCondition(rsiArr, idx) {
+  const curr = rsiArr[idx];
+  const prev = rsiArr[idx - 1];
+  if (curr === null || prev === null) return false;
+
+  const inUpperZone = curr >= RSI_UPPER;
+  const inMidTurningDown = (curr >= RSI_MID_MIN && curr < RSI_UPPER && curr < prev);
+  return inUpperZone || inMidTurningDown;
+}
+
 function isSwingHigh(candles, idx, lb) {
   const h = candles[idx].high;
   for (let i = idx - lb; i <= idx + lb; i++) {
@@ -112,6 +156,8 @@ function isRejectionCandle(c, slLimit) {
 }
 
 function runBacktest(candles) {
+  const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
+
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
   let maxDrawdownPct = 0;
@@ -124,7 +170,7 @@ function runBacktest(candles) {
   let openTrade = null;
   let pendingSetup = null;
 
-  for (let i = SWING_LOOKBACK * 2; i < candles.length; i++) {
+  for (let i = Math.max(SWING_LOOKBACK * 2, RSI_PERIOD + 1); i < candles.length; i++) {
     const c = candles[i];
 
     const checkIdx = i - SWING_LOOKBACK;
@@ -149,7 +195,6 @@ function runBacktest(candles) {
 
       if (exitReason) {
         const isWin = exitReason === 'TP';
-        // คำนวณกำไร/ขาดทุนตาม Lot 0.01 จริง (ราคาขยับ $1 = $1.00)
         const priceDiff = openTrade.entry - exitPrice;
         const pnl = priceDiff * (LOT_SIZE * 100);
         balance += pnl;
@@ -183,9 +228,8 @@ function runBacktest(candles) {
         }
 
         if (pendingSetup.sweptLq && c.high >= pendingSetup.fvgBottom) {
-          if (isRejectionCandle(c, hardSl)) {
+          if (isRejectionCandle(c, hardSl) && passRsiCondition(rsiArr, i)) {
             const entry = c.close - SPREAD;
-            // ตั้ง SL เหนือ Spz ที่ส่งให้ BOS + เพิ่มอีก 300 จุด ($3.00) + Spread
             const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
             const riskDist = sl - entry;
 
@@ -197,6 +241,7 @@ function runBacktest(candles) {
                 entry,
                 sl,
                 tp,
+                rsi: Number(rsiArr[i].toFixed(1)),
                 entryTime: c.time,
                 lqLevel: pendingSetup.lqLevel,
                 fvgBottom: pendingSetup.fvgBottom,
@@ -278,7 +323,11 @@ function runBacktest(candles) {
 
   return {
     updatedAt: Math.floor(Date.now() / 1000),
-    config: { symbol: SYMBOL, interval: INTERVAL, years: YEARS, spread: SPREAD, slBuffer: SL_BUFFER, lot: LOT_SIZE, rr: RR },
+    config: {
+      symbol: SYMBOL, interval: INTERVAL, years: YEARS,
+      spread: SPREAD, slBuffer: SL_BUFFER, lot: LOT_SIZE, rr: RR,
+      rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN
+    },
     candleCount: candles.length,
     startTime: candles[0].time,
     endTime: candles[candles.length - 1].time,
