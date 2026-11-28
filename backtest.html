@@ -2,409 +2,331 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#131722" />
-  <title>XAUUSD 3-Year Backtest — SELL • TP • SL</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            tvBg: '#131722', tvPanel: '#1e222d', tvBorder: '#2a2e39',
-            tvBlue: '#2962ff', tvGreen: '#26a69a', tvRed: '#ef5350',
-            tvText: '#d1d4dc', tvMuted: '#787b86'
-          }
-        }
-      }
-    };
-  </script>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gold M15 Backtest 3 Years (BUY Strategy)</title>
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
-    body { background-color: #131722; color: #d1d4dc; font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --green: #26a69a;
+      --red: #ef5350;
+      --blue: #58a6ff;
+      --yellow: #d29922;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 14px; line-height: 1.5; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin-bottom: 4px; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 14px; }
+
+    /* Stats Grid */
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .card .label { font-size: 0.75rem; color: var(--muted); }
+    .card .val { font-size: 1.25rem; font-weight: 700; margin-top: 2px; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+
+    /* Filters */
+    .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin: 16px 0 10px; }
+    .btns { display: flex; gap: 6px; }
+    .btn {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 0.85rem; font-weight: 600;
+    }
+    .btn.active { background: var(--blue); color: #0d1117; border-color: var(--blue); }
+
+    /* Table */
+    .table-wrap { background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; background: #1c2128; }
+    tr.trade-row { cursor: pointer; transition: background 0.15s; }
+    tr.trade-row:hover { background: #1f2937; }
+    .badge { padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; display: inline-block; }
+    .badge.win { background: rgba(38,166,154,0.18); color: var(--green); }
+    .badge.loss { background: rgba(239,83,80,0.18); color: var(--red); }
+    .badge.zone { background: rgba(88,166,255,0.15); color: var(--blue); }
+
+    /* Modal Chart */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.78);
+      display: none; align-items: center; justify-content: center; z-index: 999; padding: 12px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      width: 100%; max-width: 960px; max-height: 92vh; overflow-y: auto; padding: 14px;
+    }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
+    .modal-title { font-size: 1.05rem; font-weight: 700; }
+    .close-btn {
+      background: #21262d; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 5px 12px; cursor: pointer; font-weight: 700;
+    }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 0.8rem; }
+    .meta-chip { background: #0d1117; border: 1px solid var(--border); padding: 4px 9px; border-radius: 6px; }
+    #tradeChart { width: 100%; height: 420px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font-size: 0.78rem; color: var(--muted); }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
   </style>
 </head>
-<body class="min-h-screen pb-10">
-  <div class="max-w-md mx-auto px-3.5 pt-4 space-y-3.5">
+<body>
+  <div class="container">
+    <h1>📊 Gold M15 Backtest 3 Years (BUY Only)</h1>
+    <div class="sub" id="subInfo">กำลังโหลดข้อมูล backtest_3y.json...</div>
 
-    <!-- HEADER -->
-    <header class="flex items-start justify-between gap-2">
-      <div>
-        <h1 class="text-lg font-bold text-white tracking-tight">Backtest ย้อนหลัง 3 ปี</h1>
-        <div class="flex items-center gap-1.5 mt-1 flex-wrap">
-          <span class="px-2 py-0.5 rounded bg-tvBlue/20 border border-tvBlue/50 text-[10px] font-mono font-bold text-blue-300">M15</span>
-          <span class="px-2 py-0.5 rounded bg-tvRed/15 border border-tvRed/40 text-[10px] font-bold text-tvRed">SELL ONLY</span>
-          <span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[10px] font-bold text-amber-300">Gap &gt; LQ + Reject</span>
-        </div>
-      </div>
-      <a href="./index.html" class="shrink-0 h-9 px-3 rounded-xl bg-tvPanel border border-tvBorder text-xs font-semibold text-white flex items-center">
-        ← บอท 24/7
-      </a>
-    </header>
+    <div class="grid" id="statsGrid"></div>
 
-    <!-- INFO BAR -->
-    <div class="p-3 rounded-2xl bg-tvPanel border border-tvBorder flex items-center justify-between text-xs">
-      <div>
-        <span class="text-tvMuted block text-[10px]">ช่วงเวลาข้อมูล</span>
-        <b id="bt-range" class="text-white font-mono">กำลังโหลด...</b>
-      </div>
-      <div class="text-right">
-        <span class="text-tvMuted block text-[10px]">Spread จำลอง</span>
-        <b id="bt-spread" class="text-amber-300 font-mono">--</b>
+    <div class="toolbar">
+      <h2 style="font-size:1rem;">ประวัติออเดอร์ (กดที่แถวเพื่อดูรูปกราฟ จุดเข้า / SL / TP)</h2>
+      <div class="btns">
+        <button class="btn active" onclick="setFilter('ALL', this)">ALL</button>
+        <button class="btn" onclick="setFilter('WIN', this)">WIN (TP)</button>
+        <button class="btn" onclick="setFilter('LOSS', this)">LOSS (SL)</button>
       </div>
     </div>
 
-    <!-- MAIN 3-YEAR CHART (CLEAN: ONLY SELL, TP, SL) -->
-    <section id="chart-section" class="p-3 rounded-2xl bg-tvPanel border border-tvBorder">
-      <div class="flex items-center justify-between gap-2 mb-2">
-        <div class="min-w-0">
-          <span class="text-xs font-bold text-white block">กราฟย้อนหลัง 3 ปี (M15)</span>
-          <div id="chart-title" class="text-[10px] text-tvMuted truncate">กำลังโหลดกราฟ 3 ปี...</div>
-        </div>
-        <button id="btn-full-3y" type="button"
-          class="shrink-0 px-2.5 py-1.5 rounded-lg bg-tvBlue text-[10px] font-bold text-white active:scale-95 transition">
-          ดูทั้งหมด 3 ปี
-        </button>
-      </div>
-      <div id="trade-chart" class="w-full h-[290px] rounded-xl overflow-hidden bg-tvBg"></div>
-      <div class="flex items-center gap-4 mt-2 text-[10px] text-tvMuted">
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-white"></span> SELL (จุดเข้า)</span>
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvGreen"></span> TP</span>
-        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-tvRed"></span> SL</span>
-      </div>
-    </section>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>เวลาเข้า (TH)</th>
+            <th>ผลลัพธ์</th>
+            <th>โซน</th>
+            <th>Entry</th>
+            <th>SL</th>
+            <th>TP</th>
+            <th>Exit</th>
+            <th>RSI</th>
+            <th>กำไร/ขาดทุน</th>
+          </tr>
+        </thead>
+        <tbody id="tradeBody"></tbody>
+      </table>
+    </div>
+  </div>
 
-    <!-- 2x2 STATS -->
-    <section class="grid grid-cols-2 gap-2.5">
-      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-        <div class="text-xs text-tvMuted">Win Rate</div>
-        <div id="st-wr" class="text-2xl font-mono font-bold text-white mt-1">0.0%</div>
-        <div id="st-wl" class="text-[11px] text-tvMuted mt-0.5">ชนะ 0 / แพ้ 0</div>
+  <!-- Chart Modal -->
+  <div class="modal-backdrop" id="chartModal" onclick="if(event.target===this) closeModal()">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title" id="modalTitle">กราฟออเดอร์</div>
+        <button class="close-btn" onclick="closeModal()">✕ ปิด</button>
       </div>
-      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-        <div class="text-xs text-tvMuted">Net Profit</div>
-        <div id="st-np" class="text-2xl font-mono font-bold text-tvGreen mt-1">$0.00</div>
-        <div id="st-bal" class="text-[11px] text-tvMuted mt-0.5">พอร์ตจบ: $1,000</div>
+      <div class="meta-row" id="modalMeta"></div>
+      <div id="tradeChart"></div>
+      <div class="legend">
+        <span><span class="dot" style="background:#58a6ff"></span>Entry (จุดเข้า BUY)</span>
+        <span><span class="dot" style="background:#26a69a"></span>TP (เป้าทำกำไร RR 1:2)</span>
+        <span><span class="dot" style="background:#ef5350"></span>SL (ตัดขาดทุนใต้สวิง)</span>
+        <span><span class="dot" style="background:#d29922"></span>LQ / FVG / DMZ</span>
       </div>
-      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-        <div class="text-xs text-tvMuted">Total Trades</div>
-        <div id="st-tot" class="text-2xl font-mono font-bold text-white mt-1">0</div>
-        <div id="st-pf" class="text-[11px] text-tvMuted mt-0.5">Profit Factor: 0.00</div>
-      </div>
-      <div class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-        <div class="text-xs text-tvMuted">Max Drawdown</div>
-        <div id="st-dd" class="text-2xl font-mono font-bold text-tvRed mt-1">0.0%</div>
-        <div id="st-risk" class="text-[11px] text-tvMuted mt-0.5">Risk $50 / ไม้ (RR 1:2)</div>
-      </div>
-    </section>
-
-    <!-- EQUITY CURVE -->
-    <section class="p-3 rounded-2xl bg-tvPanel border border-tvBorder">
-      <div class="text-xs font-bold text-white mb-2">กราฟการเติบโตของพอร์ต 3 ปี (Equity Curve)</div>
-      <div id="eq-chart" class="w-full h-[160px] rounded-xl overflow-hidden bg-tvBg"></div>
-    </section>
-
-    <!-- MONTHLY BREAKDOWN -->
-    <section class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-      <h2 class="text-sm font-bold text-white mb-2">สรุปกำไร/ขาดทุนรายเดือน</h2>
-      <div class="max-h-56 overflow-y-auto">
-        <table class="w-full text-xs font-mono">
-          <thead class="text-tvMuted border-b border-tvBorder">
-            <tr>
-              <th class="text-left py-1.5">เดือน</th>
-              <th class="text-center py-1.5">ไม้ (W/L)</th>
-              <th class="text-right py-1.5">กำไรสุทธิ</th>
-            </tr>
-          </thead>
-          <tbody id="monthly-body" class="divide-y divide-tvBorder/50"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- ALL TRADES LIST -->
-    <section class="p-3.5 rounded-2xl bg-tvPanel border border-tvBorder">
-      <div class="flex items-center justify-between mb-2.5 gap-2">
-        <h2 class="text-sm font-bold text-white">รายการเทรดทั้งหมด (แตะเพื่อซูมดู)</h2>
-        <div class="flex gap-1">
-          <button data-filter="ALL" class="filter-btn px-2 py-1 rounded bg-tvBlue text-[10px] font-bold text-white">ทั้งหมด</button>
-          <button data-filter="WIN" class="filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvGreen">WIN</button>
-          <button data-filter="LOSS" class="filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvRed">LOSS</button>
-        </div>
-      </div>
-      <div id="trades-list" class="space-y-2 max-h-[450px] overflow-y-auto pr-1">
-        <div class="py-6 text-center text-xs text-tvMuted">กำลังโหลดผลแบ็กเทส...</div>
-      </div>
-    </section>
-
+    </div>
   </div>
 
   <script>
-    const UTC7 = 7 * 3600;
-    const MONTHS = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-    let eqChart, eqSeries, tradeChart, candleSeries;
-    let priceLines = [];
-    let allTrades = [];
-    let hasFullCandles = false;
+    let rawData = null;
     let currentFilter = 'ALL';
+    let chartInstance = null;
 
-    function pad2(n) { return n < 10 ? '0' + n : String(n); }
     function fmtTime(sec) {
-      if (!sec) return '--';
-      const d = new Date((sec + UTC7) * 1000);
-      return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(-2)} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
-    }
-    function fmtNum(n) { return Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-
-    function initCharts() {
-      const tEl = document.getElementById('trade-chart');
-      tradeChart = LightweightCharts.createChart(tEl, {
-        width: tEl.clientWidth, height: 290,
-        layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
-        grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
-        rightPriceScale: { borderColor: '#2a2e39' },
-        timeScale: { borderColor: '#2a2e39', timeVisible: true, secondsVisible: false }
-      });
-      candleSeries = tradeChart.addCandlestickSeries({
-        upColor: '#26a69a', downColor: '#ef5350', borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
-      });
-
-      const eEl = document.getElementById('eq-chart');
-      eqChart = LightweightCharts.createChart(eEl, {
-        width: eEl.clientWidth, height: 160,
-        layout: { background: { type: 'solid', color: '#131722' }, textColor: '#9db2bd', fontSize: 10 },
-        grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
-        rightPriceScale: { borderColor: '#2a2e39' },
-        timeScale: { borderColor: '#2a2e39', timeVisible: false }
-      });
-      eqSeries = eqChart.addAreaSeries({
-        lineColor: '#26a69a', topColor: 'rgba(38,166,154,0.35)', bottomColor: 'rgba(38,166,154,0)', lineWidth: 2
-      });
-
-      window.addEventListener('resize', () => {
-        tradeChart.applyOptions({ width: tEl.clientWidth });
-        eqChart.applyOptions({ width: eEl.clientWidth });
-      });
+      if (!sec) return '-';
+      const d = new Date((sec + 7 * 3600) * 1000);
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      const hh = String(d.getUTCHours()).padStart(2, '0');
+      const mm = String(d.getUTCMinutes()).padStart(2, '0');
+      return `${y}-${m}-${day} ${hh}:${mm}`;
     }
 
-    function clearLines() {
-      for (const l of priceLines) { try { candleSeries.removePriceLine(l); } catch(e){} }
-      priceLines = [];
+    function fmtNum(n, dec = 2) {
+      return (typeof n === 'number' && !isNaN(n)) ? n.toFixed(dec) : '-';
     }
 
-    function addLine(price, color, title, style = LightweightCharts.LineStyle.Dashed) {
-      if (!price) return;
-      priceLines.push(candleSeries.createPriceLine({
-        price: Number(price),
-        color,
-        lineWidth: 1,
-        lineStyle: style,
-        axisLabelVisible: true,
-        title
-      }));
-    }
-
-    function buildAllMarkers(trades) {
-      const markers = [];
-      for (const t of trades) {
-        if (t.entryTime) {
-          markers.push({
-            time: t.entryTime + UTC7,
-            position: 'aboveBar',
-            color: '#ef5350',
-            shape: 'arrowDown',
-            text: 'SELL'
-          });
-        }
-        if (t.exitTime) {
-          const isWin = t.result === 'WIN';
-          markers.push({
-            time: t.exitTime + UTC7,
-            position: isWin ? 'belowBar' : 'aboveBar',
-            color: isWin ? '#26a69a' : '#ef5350',
-            shape: 'circle',
-            text: isWin ? 'TP' : 'SL'
-          });
-        }
-      }
-      markers.sort((a, b) => a.time - b.time);
-      return markers;
-    }
-
-    function showFull3Years() {
-      clearLines();
-      if (hasFullCandles) {
-        candleSeries.setMarkers(buildAllMarkers(allTrades));
-        tradeChart.timeScale().fitContent();
-        document.getElementById('chart-title').textContent = `แสดงกราฟทั้งหมด 3 ปี (${allTrades.length} ไม้) • ใช้นิ้วถ่างซูมหรือแตะรายการด้านล่าง`;
+    async function init() {
+      try {
+        const res = await fetch('backtest_3y.json?t=' + Date.now());
+        if (!res.ok) throw new Error('ไม่พบไฟล์ backtest_3y.json');
+        rawData = await res.json();
+        renderHeaderAndStats();
+        renderTrades();
+      } catch (err) {
+        document.getElementById('subInfo').textContent = 'โหลดข้อมูลไม่สำเร็จ: ' + err.message;
       }
     }
 
-    async function fetchKlinesFallback(startMs, endMs) {
-      const bases = ['https://data-api.binance.vision/api/v3/klines', 'https://api.binance.com/api/v3/klines'];
-      for (const b of bases) {
-        try {
-          const r = await fetch(`${b}?symbol=PAXGUSDT&interval=15m&startTime=${startMs}&endTime=${endMs}&limit=200`);
-          if (r.ok) {
-            const rows = await r.json();
-            if (Array.isArray(rows) && rows.length) return rows;
-          }
-        } catch(e) {}
-      }
-      return [];
+    function renderHeaderAndStats() {
+      const s = rawData.stats;
+      const c = rawData.config || {};
+      document.getElementById('subInfo').textContent =
+        `${c.symbol || 'PAXGUSDT'} (${c.interval || '15m'}) | Lot ${c.lot || 0.01} | Spread $${c.spread || 0.4} | อัปเดตล่าสุด: ${fmtTime(rawData.updatedAt)}`;
+
+      const items = [
+        { label: 'พอร์ตปัจจุบัน', val: `$${fmtNum(rawData.balance)}`, cls: rawData.balance >= 1000 ? 'pos' : 'neg' },
+        { label: 'กำไรสุทธิ (3 ปี)', val: `${s.netProfit >= 0 ? '+' : ''}$${fmtNum(s.netProfit)}`, cls: s.netProfit >= 0 ? 'pos' : 'neg' },
+        { label: 'Win Rate', val: `${fmtNum(s.winRate, 1)}%`, cls: s.winRate >= 35 ? 'pos' : 'neg' },
+        { label: 'จำนวนไม้ทั้งหมด', val: `${s.totalTrades} (${s.wins}W / ${s.losses}L)`, cls: '' },
+        { label: 'Profit Factor', val: fmtNum(s.profitFactor, 2), cls: s.profitFactor >= 1 ? 'pos' : 'neg' },
+        { label: 'Max Drawdown', val: `${fmtNum(s.maxDrawdownPct, 2)}%`, cls: 'neg' }
+      ];
+
+      document.getElementById('statsGrid').innerHTML = items.map(it => `
+        <div class="card">
+          <div class="label">${it.label}</div>
+          <div class="val ${it.cls}">${it.val}</div>
+        </div>
+      `).join('');
     }
 
-    async function inspectTrade(t) {
-      const titleEl = document.getElementById('chart-title');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-
-      if (hasFullCandles) {
-        const from = (t.entryTime + UTC7) - (25 * 15 * 60);
-        const to = ((t.exitTime || t.entryTime) + UTC7) + (15 * 15 * 60);
-        try { tradeChart.timeScale().setVisibleRange({ from, to }); } catch(e) {}
-      } else {
-        titleEl.textContent = `กำลังโหลดกราฟ M15 ช่วง ${fmtTime(t.entryTime)}...`;
-        const startMs = (t.entryTime - 40 * 15 * 60) * 1000;
-        const endMs = ((t.exitTime || t.entryTime) + 25 * 15 * 60) * 1000;
-        const rows = await fetchKlinesFallback(startMs, endMs);
-        const candles = rows.map(r => ({
-          time: Math.floor(r[0] / 1000) + UTC7,
-          open: parseFloat(r[1]), high: parseFloat(r[2]), low: parseFloat(r[3]), close: parseFloat(r[4])
-        }));
-        candleSeries.setData(candles);
-        const isWin = t.result === 'WIN';
-        candleSeries.setMarkers([
-          { time: t.entryTime + UTC7, position: 'aboveBar', color: '#ef5350', shape: 'arrowDown', text: 'SELL' },
-          { time: t.exitTime + UTC7, position: isWin ? 'belowBar' : 'aboveBar', color: isWin ? '#26a69a' : '#ef5350', shape: 'circle', text: isWin ? 'TP' : 'SL' }
-        ]);
-        tradeChart.timeScale().fitContent();
-      }
-
-      // เหลือแค่ 3 เส้นสะอาดๆ: SELL, TP, SL (เอา GAP และ LQ ออกตามที่ขอ)
-      clearLines();
-      addLine(t.entry, '#ffffff', 'SELL', LightweightCharts.LineStyle.Solid);
-      addLine(t.tp, '#26a69a', 'TP');
-      addLine(t.sl, '#ef5350', 'SL');
-
-      titleEl.textContent = `SELL ${fmtTime(t.entryTime)} → ${t.exitReason} (${t.pnl >= 0 ? '+' : '-'}$${Math.abs(t.pnl)})`;
+    function setFilter(f, btn) {
+      currentFilter = f;
+      document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderTrades();
     }
 
-    function renderTradesList() {
-      const listEl = document.getElementById('trades-list');
-      const filtered = currentFilter === 'ALL' ? allTrades : allTrades.filter(t => t.result === currentFilter);
-      if (!filtered.length) {
-        listEl.innerHTML = `<div class="py-6 text-center text-xs text-tvMuted">ไม่มีรายการเทรดในหมวดนี้</div>`;
+    function renderTrades() {
+      const tbody = document.getElementById('tradeBody');
+      const list = (rawData.trades || []).filter(t => currentFilter === 'ALL' || t.result === currentFilter);
+
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#8b949e;padding:24px;">ไม่มีรายการเทรดในเงื่อนไขนี้</td></tr>';
         return;
       }
-      listEl.innerHTML = filtered.map((t, i) => {
+
+      tbody.innerHTML = list.map((t, idx) => {
         const isWin = t.result === 'WIN';
+        const pnlStr = `${t.pnl >= 0 ? '+' : ''}$${fmtNum(t.pnl)}`;
         return `
-          <div data-idx="${i}" class="bt-item cursor-pointer p-2.5 rounded-xl bg-tvBg hover:bg-tvBorder/60 border border-tvBorder flex items-center justify-between gap-2">
-            <div>
-              <div class="flex items-center gap-1.5">
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-tvRed/20 text-tvRed">SELL</span>
-                <span class="text-xs font-mono font-bold text-white">${fmtNum(t.entry)} → ${fmtNum(t.exit)}</span>
-                <span class="px-1.5 py-0.5 rounded text-[9px] font-bold ${isWin ? 'bg-tvGreen/20 text-tvGreen' : 'bg-tvRed/20 text-tvRed'}">${t.exitReason}</span>
-              </div>
-              <div class="text-[10px] font-mono text-tvMuted mt-0.5">${fmtTime(t.entryTime)}</div>
-            </div>
-            <div class="text-right font-mono shrink-0">
-              <div class="text-xs font-bold ${isWin ? 'text-tvGreen' : 'text-tvRed'}">${t.pnl >= 0 ? '+' : '-'}$${fmtNum(Math.abs(t.pnl))}</div>
-              <div class="text-[10px] text-tvMuted">TP ${fmtNum(t.tp)}</div>
-            </div>
-          </div>
+          <tr class="trade-row" onclick="openTradeChart(${idx})">
+            <td>${list.length - idx}</td>
+            <td>${fmtTime(t.entryTime)}</td>
+            <td><span class="badge ${isWin ? 'win' : 'loss'}">${t.exitReason || t.result}</span></td>
+            <td><span class="badge zone">${t.bestZone || '-'}</span></td>
+            <td>${fmtNum(t.entry)}</td>
+            <td class="neg">${fmtNum(t.sl)}</td>
+            <td class="pos">${fmtNum(t.tp)}</td>
+            <td>${fmtNum(t.exit)}</td>
+            <td>${t.rsi ?? '-'}</td>
+            <td class="${isWin ? 'pos' : 'neg'}" style="font-weight:700;">${pnlStr}</td>
+          </tr>
         `;
       }).join('');
 
-      listEl.querySelectorAll('.bt-item').forEach(el => {
-        el.addEventListener('click', () => {
-          const item = filtered[Number(el.getAttribute('data-idx'))];
-          if (item) inspectTrade(item);
-        });
-      });
+      window._filteredTrades = list;
     }
 
-    async function loadBacktest() {
-      try {
-        const res = await fetch('./backtest_3y.json?t=' + Date.now());
-        if (!res.ok) throw new Error('no file');
-        const data = await res.json();
-        const st = data.stats;
+    function openTradeChart(filteredIdx) {
+      const t = window._filteredTrades[filteredIdx];
+      if (!t || !rawData.candles) return;
 
-        document.getElementById('bt-range').textContent = `${fmtTime(data.startTime).slice(0,9)} — ${fmtTime(data.endTime).slice(0,9)}`;
-        document.getElementById('bt-spread').textContent = `$${(data.config.spread || 0).toFixed(2)} (${Math.round((data.config.spread || 0)*100)} pt)`;
+      const isWin = t.result === 'WIN';
+      document.getElementById('modalTitle').innerHTML =
+        `ออเดอร์ BUY — <span class="${isWin ? 'pos' : 'neg'}">${t.exitReason} (${t.pnl >= 0 ? '+' : ''}$${fmtNum(t.pnl)})</span>`;
 
-        document.getElementById('st-wr').textContent = `${st.winRate.toFixed(1)}%`;
-        document.getElementById('st-wl').textContent = `ชนะ ${st.wins} / แพ้ ${st.losses}`;
-        const npEl = document.getElementById('st-np');
-        npEl.textContent = `${st.netProfit >= 0 ? '+' : '-'}$${fmtNum(Math.abs(st.netProfit))}`;
-        npEl.className = `text-2xl font-mono font-bold mt-1 ${st.netProfit >= 0 ? 'text-tvGreen' : 'text-tvRed'}`;
-        document.getElementById('st-bal').textContent = `พอร์ตจบ: $${fmtNum(data.balance)}`;
-        document.getElementById('st-tot').textContent = st.totalTrades;
-        document.getElementById('st-pf').textContent = `Profit Factor: ${st.profitFactor.toFixed(2)}`;
-        document.getElementById('st-dd').textContent = `-${st.maxDrawdownPct.toFixed(1)}%`;
+      document.getElementById('modalMeta').innerHTML = `
+        <div class="meta-chip">เข้า: <b>${fmtTime(t.entryTime)}</b> @ <b>${fmtNum(t.entry)}</b></div>
+        <div class="meta-chip">ออก: <b>${fmtTime(t.exitTime)}</b> @ <b>${fmtNum(t.exit)}</b></div>
+        <div class="meta-chip">SL: <b class="neg">${fmtNum(t.sl)}</b> | TP: <b class="pos">${fmtNum(t.tp)}</b></div>
+        <div class="meta-chip">โซน: <b>${t.bestZone || '-'}</b> (Score: ${t.zoneScore ?? '-'}, VP: ${t.vpStrength ?? '-'})</div>
+        <div class="meta-chip">RSI: <b>${t.rsi ?? '-'}</b> | Risk: <b>$${fmtNum(t.riskPoints)}</b> (RR 1:${t.rr || 2})</div>
+      `;
 
-        // Equity Curve
-        const seen = new Set();
-        const pts = [];
-        for (const p of (data.equityCurve || [])) {
-          if (!seen.has(p.time)) { seen.add(p.time); pts.push({ time: p.time + UTC7, value: p.value }); }
-        }
-        pts.sort((a,b) => a.time - b.time);
-        eqSeries.setData(pts);
-        eqChart.timeScale().fitContent();
+      document.getElementById('chartModal').classList.add('open');
 
-        // Monthly
-        document.getElementById('monthly-body').innerHTML = (data.monthly || []).map(m => `
-          <tr>
-            <td class="py-1.5 text-white">${m.month}</td>
-            <td class="py-1.5 text-center text-tvMuted">${m.trades} (${m.wins}/${m.losses})</td>
-            <td class="py-1.5 text-right font-bold ${m.pnl >= 0 ? 'text-tvGreen' : 'text-tvRed'}">${m.pnl >= 0 ? '+' : '-'}$${fmtNum(Math.abs(m.pnl))}</td>
-          </tr>
-        `).join('');
+      // หาแท่งเทียนรอบๆ จุดเข้า-จุดออก (ก่อนเข้า 45 แท่ง ถึงหลังออก 25 แท่ง)
+      const candles = rawData.candles;
+      let startIdx = candles.findIndex(c => c[0] >= t.entryTime);
+      let endIdx = candles.findIndex(c => c[0] >= t.exitTime);
+      if (startIdx < 0) startIdx = 0;
+      if (endIdx < 0) endIdx = startIdx;
 
-        allTrades = data.trades || [];
-        renderTradesList();
+      const sliceStart = Math.max(0, startIdx - 45);
+      const sliceEnd = Math.min(candles.length - 1, endIdx + 25);
 
-        // Load full 3-year candles if available in JSON
-        if (Array.isArray(data.candles) && data.candles.length > 0) {
-          const seenC = new Set();
-          const fullCandles = [];
-          for (const row of data.candles) {
-            const t = row[0] + UTC7;
-            if (!seenC.has(t)) {
-              seenC.add(t);
-              fullCandles.push({ time: t, open: row[1], high: row[2], low: row[3], close: row[4] });
-            }
-          }
-          fullCandles.sort((a, b) => a.time - b.time);
-          candleSeries.setData(fullCandles);
-          hasFullCandles = true;
-          showFull3Years();
-        } else if (allTrades.length > 0) {
-          inspectTrade(allTrades[0]);
-        }
-      } catch (e) {
-        document.getElementById('trades-list').innerHTML = `
-          <div class="py-6 text-center text-xs text-tvMuted">
-            ยังไม่มีไฟล์ <b class="text-white">backtest_3y.json</b><br/>
-            ไปที่แท็บ <b>Actions</b> -> เลือก <b>Gold M15 Backtest 3 Years</b> -> กด <b>Run workflow</b> ครับ
-          </div>`;
+      const chartData = [];
+      for (let i = sliceStart; i <= sliceEnd; i++) {
+        const c = candles[i];
+        chartData.push({
+          time: c[0] + 7 * 3600, // แสดงเวลาไทย (UTC+7)
+          open: c[1], high: c[2], low: c[3], close: c[4]
+        });
       }
+
+      const container = document.getElementById('tradeChart');
+      container.innerHTML = '';
+      if (chartInstance) {
+        chartInstance.remove();
+        chartInstance = null;
+      }
+
+      chartInstance = LightweightCharts.createChart(container, {
+        width: container.clientWidth,
+        height: 420,
+        layout: { background: { color: '#0d1117' }, textColor: '#c9d1d9' },
+        grid: { vertLines: { color: '#1f242c' }, horzLines: { color: '#1f242c' } },
+        timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#30363d' },
+        rightPriceScale: { borderColor: '#30363d' }
+      });
+
+      const candleSeries = chartInstance.addCandlestickSeries({
+        upColor: '#26a69a', downColor: '#ef5350',
+        borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
+      });
+      candleSeries.setData(chartData);
+
+      // ปักหมุดจุดเข้า (BUY) และจุดออก (TP / SL)
+      const markers = [
+        {
+          time: t.entryTime + 7 * 3600,
+          position: 'belowBar',
+          color: '#58a6ff',
+          shape: 'arrowUp',
+          text: `BUY @ ${fmtNum(t.entry)}`
+        },
+        {
+          time: t.exitTime + 7 * 3600,
+          position: isWin ? 'aboveBar' : 'belowBar',
+          color: isWin ? '#26a69a' : '#ef5350',
+          shape: isWin ? 'arrowDown' : 'circle',
+          text: `${t.exitReason} @ ${fmtNum(t.exit)}`
+        }
+      ].sort((a, b) => a.time - b.time);
+
+      candleSeries.setMarkers(markers);
+
+      // เส้นราคา Entry / TP / SL
+      candleSeries.createPriceLine({ price: t.entry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, title: 'ENTRY' });
+      candleSeries.createPriceLine({ price: t.tp, color: '#26a69a', lineWidth: 2, lineStyle: 2, title: 'TP (RR 1:2)' });
+      candleSeries.createPriceLine({ price: t.sl, color: '#ef5350', lineWidth: 2, lineStyle: 2, title: 'SL' });
+
+      // เส้นโซนอ้างอิง LQ / FVG / DMZ (ถ้ามี)
+      if (t.lqLevel) candleSeries.createPriceLine({ price: t.lqLevel, color: '#d29922', lineWidth: 1, lineStyle: 3, title: 'LQ' });
+      if (t.fvgTop) candleSeries.createPriceLine({ price: t.fvgTop, color: '#a371f7', lineWidth: 1, lineStyle: 3, title: 'FVG' });
+      if (t.demandLow) candleSeries.createPriceLine({ price: t.demandLow, color: '#3fb950', lineWidth: 1, lineStyle: 3, title: 'DMZ' });
+
+      chartInstance.timeScale().fitContent();
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-      initCharts();
-      loadBacktest();
-      document.getElementById('btn-full-3y').addEventListener('click', showFull3Years);
-      document.querySelectorAll('.filter-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          currentFilter = btn.getAttribute('data-filter');
-          document.querySelectorAll('.filter-btn').forEach(b => b.className = 'filter-btn px-2 py-1 rounded bg-tvBg border border-tvBorder text-[10px] text-tvText');
-          btn.className = 'filter-btn px-2 py-1 rounded bg-tvBlue text-[10px] font-bold text-white';
-          renderTradesList();
-        });
-      });
+    function closeModal() {
+      document.getElementById('chartModal').classList.remove('open');
+    }
+
+    window.addEventListener('resize', () => {
+      if (chartInstance) {
+        const container = document.getElementById('tradeChart');
+        chartInstance.applyOptions({ width: container.clientWidth });
+      }
     });
+
+    init();
   </script>
 </body>
 </html>
