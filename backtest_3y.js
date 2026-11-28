@@ -4,7 +4,7 @@ const fs = require('fs');
 const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
-const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด; ถ้าไม่อยากหักให้แก้เป็น 0)
+const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 const RISK_PER_TRADE = 50;       // เสี่ยงไม้ละ $50
 const RR = 2.0;                  // Risk:Reward 1:2
@@ -36,9 +36,7 @@ async function fetchKlinesChunk(startTime, endTime) {
         throw new Error(`HTTP ${res.status} (${base}): ${bodyText.slice(0, 120)}`);
       }
       const data = await res.json();
-      if (!Array.isArray(data)) {
-        throw new Error(`Invalid JSON from ${base}`);
-      }
+      if (!Array.isArray(data)) throw new Error(`Invalid JSON from ${base}`);
       return data.map(r => ({
         time: Math.floor(r[0] / 1000),
         open: parseFloat(r[1]),
@@ -270,6 +268,9 @@ function runBacktest(candles) {
   }
   const monthly = Object.values(monthlyMap).sort((a, b) => b.month.localeCompare(a.month));
 
+  // บีบอัดข้อมูลแท่งเทียน 3 ปีแบบ Array สั้น [time, open, high, low, close] เพื่อให้โหลดเร็วและเลื่อนดูได้ทั้ง 3 ปี
+  const compactCandles = candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
+
   return {
     updatedAt: Math.floor(Date.now() / 1000),
     config: { symbol: SYMBOL, interval: INTERVAL, years: YEARS, spread: SPREAD, rr: RR, riskPerTrade: RISK_PER_TRADE },
@@ -280,6 +281,7 @@ function runBacktest(candles) {
     stats: { totalTrades, wins, losses, winRate, netProfit, profitFactor, maxDrawdownPct },
     monthly,
     equityCurve,
+    candles: compactCandles,
     trades: trades.reverse()
   };
 }
@@ -288,7 +290,7 @@ function runBacktest(candles) {
   try {
     const candles = await fetchHistoricalCandles(YEARS);
     const result = runBacktest(candles);
-    fs.writeFileSync('backtest_3y.json', JSON.stringify(result, null, 2));
+    fs.writeFileSync('backtest_3y.json', JSON.stringify(result));
     console.log('=== BACKTEST 3 YEARS COMPLETE ===');
     console.log(`Total Trades: ${result.stats.totalTrades} | Win Rate: ${result.stats.winRate.toFixed(1)}% | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
   } catch (err) {
