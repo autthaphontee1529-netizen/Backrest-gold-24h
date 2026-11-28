@@ -4,8 +4,9 @@ const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const LIMIT = 500;
 const SPREAD = 0.40;
+const SL_BUFFER = 3.00;          // เผื่อเหนือ Spz อีก 300 จุด ($3.00)
+const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;
-const RISK_PER_TRADE = 50;
 const RR = 2.0;
 const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
@@ -63,8 +64,8 @@ function isSwingLow(candles, idx, lb) {
   return true;
 }
 
-function isRejectionCandle(c, spzHigh) {
-  if (c.close >= spzHigh) return false;
+function isRejectionCandle(c, slLimit) {
+  if (c.close >= slLimit) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
   const upperWick = c.high - Math.max(c.open, c.close);
@@ -96,13 +97,14 @@ function simulate(candles) {
 
       if (exitReason) {
         const isWin = exitReason === 'TP';
-        const pnl = isWin ? (RISK_PER_TRADE * RR) : -RISK_PER_TRADE;
+        const priceDiff = openTrade.entry - exitPrice;
+        const pnl = priceDiff * (LOT_SIZE * 100);
         balance += pnl;
         if (balance > peakBalance) peakBalance = balance;
         const dd = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
 
-        trades.push({ ...openTrade, exit: exitPrice, exitTime: c.time, exitReason, result: isWin ? 'WIN' : 'LOSS', pnl, priceDiff: openTrade.entry - exitPrice });
+        trades.push({ ...openTrade, exit: exitPrice, exitTime: c.time, exitReason, result: isWin ? 'WIN' : 'LOSS', pnl, priceDiff });
         equityCurve.push({ time: c.time, value: balance });
         openTrade = null;
       }
@@ -110,16 +112,17 @@ function simulate(candles) {
     }
 
     if (pendingSetup) {
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= pendingSetup.spzHigh) {
+      const hardSl = pendingSetup.spzHigh + SL_BUFFER;
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= hardSl) {
         pendingSetup = null;
       } else {
         if (!pendingSetup.sweptIdm && c.high > pendingSetup.lqLevel) pendingSetup.sweptIdm = true;
-        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, pendingSetup.spzHigh)) {
+        if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, hardSl)) {
           const entry = c.close - SPREAD;
-          const sl = pendingSetup.spzHigh + SPREAD;
+          const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
           const riskDist = sl - entry;
           if (riskDist > 0.5) {
-            openTrade = { side: 'SELL', entry, sl, tp: entry - riskDist * RR, entryTime: c.time };
+            openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp: entry - riskDist * RR, entryTime: c.time };
           }
           pendingSetup = null;
           continue;

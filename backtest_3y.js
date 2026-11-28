@@ -5,8 +5,9 @@ const SYMBOL = 'PAXGUSDT';
 const INTERVAL = '15m';
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
+const SL_BUFFER = 3.00;          // เผื่อเหนือ Spz อีก 300 จุด ($3.00)
+const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01 ($1.00 ขยับ = $1.00 กำไร/ขาดทุน)
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
-const RISK_PER_TRADE = 50;       // เสี่ยงไม้ละ $50
 const RR = 2.0;                  // Risk:Reward 1:2
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
@@ -99,8 +100,8 @@ function isSwingLow(candles, idx, lb) {
   return true;
 }
 
-function isRejectionCandle(c, spzHigh) {
-  if (c.close >= spzHigh) return false;
+function isRejectionCandle(c, slLimit) {
+  if (c.close >= slLimit) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
   const bodyTop = Math.max(c.open, c.close);
@@ -148,7 +149,9 @@ function runBacktest(candles) {
 
       if (exitReason) {
         const isWin = exitReason === 'TP';
-        const pnl = isWin ? (RISK_PER_TRADE * RR) : -RISK_PER_TRADE;
+        // คำนวณกำไร/ขาดทุนตาม Lot 0.01 จริง (ราคาขยับ $1 = $1.00)
+        const priceDiff = openTrade.entry - exitPrice;
+        const pnl = priceDiff * (LOT_SIZE * 100);
         balance += pnl;
         if (balance > peakBalance) peakBalance = balance;
         const ddPct = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
@@ -161,7 +164,7 @@ function runBacktest(candles) {
           exitReason,
           result: isWin ? 'WIN' : 'LOSS',
           pnl,
-          priceDiff: openTrade.entry - exitPrice,
+          priceDiff,
           balanceAfter: balance
         });
         equityCurve.push({ time: c.time, value: balance });
@@ -171,7 +174,8 @@ function runBacktest(candles) {
     }
 
     if (pendingSetup) {
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= pendingSetup.spzHigh) {
+      const hardSl = pendingSetup.spzHigh + SL_BUFFER;
+      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.high >= hardSl) {
         pendingSetup = null;
       } else {
         if (!pendingSetup.sweptLq && c.high > pendingSetup.lqLevel) {
@@ -179,15 +183,17 @@ function runBacktest(candles) {
         }
 
         if (pendingSetup.sweptLq && c.high >= pendingSetup.fvgBottom) {
-          if (isRejectionCandle(c, pendingSetup.spzHigh)) {
+          if (isRejectionCandle(c, hardSl)) {
             const entry = c.close - SPREAD;
-            const sl = pendingSetup.spzHigh + SPREAD;
+            // ตั้ง SL เหนือ Spz ที่ส่งให้ BOS + เพิ่มอีก 300 จุด ($3.00) + Spread
+            const sl = pendingSetup.spzHigh + SL_BUFFER + SPREAD;
             const riskDist = sl - entry;
 
             if (riskDist > 0.5) {
               const tp = entry - (riskDist * RR);
               openTrade = {
                 side: 'SELL',
+                lot: LOT_SIZE,
                 entry,
                 sl,
                 tp,
@@ -268,12 +274,11 @@ function runBacktest(candles) {
   }
   const monthly = Object.values(monthlyMap).sort((a, b) => b.month.localeCompare(a.month));
 
-  // บีบอัดข้อมูลแท่งเทียน 3 ปีแบบ Array สั้น [time, open, high, low, close] เพื่อให้โหลดเร็วและเลื่อนดูได้ทั้ง 3 ปี
   const compactCandles = candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
 
   return {
     updatedAt: Math.floor(Date.now() / 1000),
-    config: { symbol: SYMBOL, interval: INTERVAL, years: YEARS, spread: SPREAD, rr: RR, riskPerTrade: RISK_PER_TRADE },
+    config: { symbol: SYMBOL, interval: INTERVAL, years: YEARS, spread: SPREAD, slBuffer: SL_BUFFER, lot: LOT_SIZE, rr: RR },
     candleCount: candles.length,
     startTime: candles[0].time,
     endTime: candles[candles.length - 1].time,
