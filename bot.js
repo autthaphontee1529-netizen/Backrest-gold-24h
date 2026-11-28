@@ -6,14 +6,16 @@ const LIMIT = 1000;
 const SPREAD = 0.40;
 const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00)
 const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00)
+const BE_TRIGGER = 4.00;         // แบบที่ 1: เริ่มกันทุนเมื่อกำไรวิ่งเกิน 400 จุด ($4.00)
+const BE_LOCK_POINTS = 1.00;     // ย้าย SL มาล็อกที่ +100 จุด ($1.00) เหนือราคาเข้า (SELL: sl = entry - 1.00)
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;
 const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
 
 // H1 Upstream Filter Config
-const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวต้านหรือ Spz ด้านบนบน H1 ($3.00 = 300 จุด)
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวต้าน/Spz ด้านบน (ชั่วโมง)
+const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวรับ หรือ แนวต้าน/Spz บน H1 ($3.00 = 300 จุด)
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวรับ/แนวต้าน/Spz (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -74,7 +76,7 @@ function buildH1Candles(m15Candles) {
 }
 
 function computeH1TriggerTimes(h1Candles) {
-  const upperZones = [];
+  const zones = [];
   const triggers = [];
 
   for (let i = 3; i < h1Candles.length - 3; i++) {
@@ -85,7 +87,14 @@ function computeH1TriggerTimes(h1Candles) {
       for (let j = check - 3; j <= check + 3; j++) {
         if (j !== check && h1Candles[j].high >= h) { isHigh = false; break; }
       }
-      if (isHigh) upperZones.push({ type: 'RES_SPZ', price: h });
+      if (isHigh) zones.push({ type: 'RES_SPZ', price: h });
+
+      const l = h1Candles[check].low;
+      let isLow = true;
+      for (let j = check - 3; j <= check + 3; j++) {
+        if (j !== check && h1Candles[j].low <= l) { isLow = false; break; }
+      }
+      if (isLow) zones.push({ type: 'SUP', price: l });
     }
 
     const prev = h1Candles[i - 1];
@@ -95,15 +104,18 @@ function computeH1TriggerTimes(h1Candles) {
     const currRed = curr.close < curr.open;
     const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
 
-    if (prevGreen && currRed && fullEngulf && upperZones.length > 0) {
-      const recentZones = upperZones.slice(-60);
+    if (prevGreen && currRed && fullEngulf && zones.length > 0) {
+      const recentZones = zones.slice(-60);
       const testHigh = Math.max(curr.high, prev.high);
+      const testLow = Math.min(curr.low, prev.low);
 
-      const hitUpperZone = recentZones.some(z => {
-        return Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
+      const hitZone = recentZones.some(z => {
+        const touchHigh = Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
+        const touchLow = Math.abs(testLow - z.price) <= H1_ZONE_TOLERANCE || (testLow <= z.price && curr.close >= z.price - H1_ZONE_TOLERANCE);
+        return touchHigh || touchLow;
       });
 
-      if (hitUpperZone) triggers.push(curr.time + 3600);
+      if (hitZone) triggers.push(curr.time + 3600);
     }
   }
   return triggers;
@@ -158,8 +170,7 @@ function passRsiCondition(rsiArr, idx) {
 function isSwingHigh(candles, idx, lb) {
   const h = candles[idx].high;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i === idx) continue;
-    if (candles[i].high >= h) return false;
+    if (i !== idx && candles[i].high >= h) return false;
   }
   return true;
 }
@@ -167,8 +178,7 @@ function isSwingHigh(candles, idx, lb) {
 function isSwingLow(candles, idx, lb) {
   const l = candles[idx].low;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i === idx) continue;
-    if (candles[i].low <= l) return false;
+    if (i !== idx && candles[i].low <= l) return false;
   }
   return true;
 }
@@ -206,8 +216,16 @@ function simulate(candles) {
 
     if (openTrade) {
       let exitPrice = null, exitReason = null;
-      if (c.high >= openTrade.sl) { exitPrice = openTrade.sl; exitReason = 'SL'; }
-      else if (c.low <= openTrade.tp) { exitPrice = openTrade.tp; exitReason = 'TP'; }
+      if (c.high >= openTrade.sl) {
+        exitPrice = openTrade.sl;
+        exitReason = openTrade.isBreakeven ? 'BE' : 'SL';
+      } else if (c.low <= openTrade.tp) {
+        exitPrice = openTrade.tp;
+        exitReason = 'TP';
+      } else if (!openTrade.isBreakeven && c.low < (openTrade.entry - BE_TRIGGER)) {
+        openTrade.sl = openTrade.entry - BE_LOCK_POINTS;
+        openTrade.isBreakeven = true;
+      }
 
       if (exitReason) {
         const isWin = exitReason === 'TP';
@@ -218,7 +236,7 @@ function simulate(candles) {
         const dd = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
         if (dd > maxDrawdownPct) maxDrawdownPct = dd;
 
-        trades.push({ ...openTrade, exit: exitPrice, exitTime: c.time, exitReason, result: isWin ? 'WIN' : 'LOSS', pnl, priceDiff });
+        trades.push({ ...openTrade, exit: exitPrice, exitTime: c.time, exitReason, result: isWin ? 'WIN' : (exitReason === 'BE' ? 'BE' : 'LOSS'), pnl, priceDiff });
         equityCurve.push({ time: c.time, value: balance });
         openTrade = null;
       }
@@ -234,7 +252,7 @@ function simulate(candles) {
           const entry = c.close - SPREAD;
           const sl = entry + SL_POINTS;
           const tp = entry - TP_POINTS;
-          openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
+          openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp, isBreakeven: false, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
           pendingSetup = null;
           continue;
         }
@@ -269,7 +287,10 @@ function simulate(candles) {
 
   const wins = trades.filter(t => t.result === 'WIN').length;
   const losses = trades.filter(t => t.result === 'LOSS').length;
+  const bes = trades.filter(t => t.result === 'BE').length;
   const totalTrades = trades.length;
+  const winRate = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
+  const netProfit = balance - INITIAL_BALANCE;
   const grossProfit = trades.filter(t => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
   const grossLoss = Math.abs(trades.filter(t => t.pnl < 0).reduce((s, t) => s + t.pnl, 0));
 
@@ -280,7 +301,7 @@ function simulate(candles) {
     openTrade,
     pendingSetup,
     stats: {
-      totalTrades, wins, losses,
+      totalTrades, wins, losses, bes,
       winRate: totalTrades > 0 ? (wins / totalTrades) * 100 : 0,
       netProfit: balance - INITIAL_BALANCE,
       profitFactor: grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? 99 : 0),

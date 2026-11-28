@@ -7,14 +7,16 @@ const YEARS = 3;                 // แบ็กเทสย้อนหลั�
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
 const TP_POINTS = 10.00;         // เป้าทำกำไร 1,000 จุด ($10.00)
 const SL_POINTS = 5.00;          // ตัดขาดทุน 500 จุด ($5.00)
+const BE_TRIGGER = 4.00;         // แบบที่ 1: เริ่มกันทุนเมื่อกำไรวิ่งเกิน 400 จุด ($4.00)
+const BE_LOCK_POINTS = 1.00;     // ย้าย SL มาล็อกที่ +100 จุด ($1.00) เหนือราคาเข้า (SELL: sl = entry - 1.00)
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01 ($1.00 ขยับ = $1.00 กำไร/ขาดทุน)
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
 
 // H1 Upstream Filter Config
-const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวต้านหรือ Spz ด้านบนบน H1 ($3.00 = 300 จุด)
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวต้าน/Spz ด้านบน (ชั่วโมง)
+const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวรับ หรือ แนวต้าน/Spz บน H1 ($3.00 = 300 จุด)
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวรับ/แนวต้าน/Spz (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -111,9 +113,9 @@ function buildH1Candles(m15Candles) {
   return Array.from(h1Map.values()).sort((a, b) => a.time - b.time);
 }
 
-// หาจังหวะ H1 เกิดแท่งแดงกลืนเขียวแบบเต็มแท่ง + ชนแนวต้านหรือ Spz ด้านบนบน H1 เท่านั้น
+// หาจังหวะ H1 เกิดแท่งแดงกลืนเขียวแบบเต็มแท่ง + ชนแนวรับ หรือ แนวต้าน/Spz บน H1 (ทั้งคู่)
 function computeH1TriggerTimes(h1Candles) {
-  const upperZones = []; // เก็บเฉพาะแนวต้านหรือ Supply Zone (Spz) ด้านบนบน H1
+  const zones = [];
   const triggers = [];
 
   for (let i = 3; i < h1Candles.length - 3; i++) {
@@ -124,7 +126,14 @@ function computeH1TriggerTimes(h1Candles) {
       for (let j = check - 3; j <= check + 3; j++) {
         if (j !== check && h1Candles[j].high >= h) { isHigh = false; break; }
       }
-      if (isHigh) upperZones.push({ type: 'RES_SPZ', price: h, time: h1Candles[check].time });
+      if (isHigh) zones.push({ type: 'RES_SPZ', price: h, time: h1Candles[check].time });
+
+      const l = h1Candles[check].low;
+      let isLow = true;
+      for (let j = check - 3; j <= check + 3; j++) {
+        if (j !== check && h1Candles[j].low <= l) { isLow = false; break; }
+      }
+      if (isLow) zones.push({ type: 'SUP', price: l, time: h1Candles[check].time });
     }
 
     const prev = h1Candles[i - 1];
@@ -134,15 +143,18 @@ function computeH1TriggerTimes(h1Candles) {
     const currRed = curr.close < curr.open;
     const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
 
-    if (prevGreen && currRed && fullEngulf && upperZones.length > 0) {
-      const recentZones = upperZones.slice(-60);
+    if (prevGreen && currRed && fullEngulf && zones.length > 0) {
+      const recentZones = zones.slice(-60);
       const testHigh = Math.max(curr.high, prev.high);
+      const testLow = Math.min(curr.low, prev.low);
 
-      const hitUpperZone = recentZones.some(z => {
-        return Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
+      const hitZone = recentZones.some(z => {
+        const touchHigh = Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
+        const touchLow = Math.abs(testLow - z.price) <= H1_ZONE_TOLERANCE || (testLow <= z.price && curr.close >= z.price - H1_ZONE_TOLERANCE);
+        return touchHigh || touchLow;
       });
 
-      if (hitUpperZone) {
+      if (hitZone) {
         triggers.push(curr.time + 3600);
       }
     }
@@ -231,7 +243,7 @@ function runBacktest(candles) {
   const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
   const h1Candles = buildH1Candles(candles);
   const h1Triggers = computeH1TriggerTimes(h1Candles);
-  console.log(`พบสัญญาณ H1 แดงกลืนเขียวเต็มแท่งชนแนวต้าน/Spz ด้านบนทั้งหมด ${h1Triggers.length} ครั้ง`);
+  console.log(`พบสัญญาณ H1 แดงกลืนเขียวเต็มแท่งชนแนวรับ/แนวต้าน/Spz ทั้งหมด ${h1Triggers.length} ครั้ง`);
 
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
@@ -260,12 +272,18 @@ function runBacktest(candles) {
       let exitPrice = null;
       let exitReason = null;
 
+      // 1. เช็ก SL ปัจจุบันก่อน (ถ้าล็อกกันทุนที่ +100 จุดแล้ว จะเป็น entry - 1.00)
       if (c.high >= openTrade.sl) {
         exitPrice = openTrade.sl;
-        exitReason = 'SL';
+        exitReason = openTrade.isBreakeven ? 'BE' : 'SL';
       } else if (c.low <= openTrade.tp) {
+        // 2. เช็ก TP 1,000 จุด
         exitPrice = openTrade.tp;
         exitReason = 'TP';
+      } else if (!openTrade.isBreakeven && c.low < (openTrade.entry - BE_TRIGGER)) {
+        // 3. วิ่งกำไรเกิน 400 จุด ($4.00) -> ล็อกกันทุนที่ +100 จุด ($1.00) เหนือราคาเข้า
+        openTrade.sl = openTrade.entry - BE_LOCK_POINTS;
+        openTrade.isBreakeven = true;
       }
 
       if (exitReason) {
@@ -282,7 +300,7 @@ function runBacktest(candles) {
           exit: exitPrice,
           exitTime: c.time,
           exitReason,
-          result: isWin ? 'WIN' : 'LOSS',
+          result: isWin ? 'WIN' : (exitReason === 'BE' ? 'BE' : 'LOSS'),
           pnl,
           priceDiff,
           balanceAfter: balance
@@ -313,6 +331,7 @@ function runBacktest(candles) {
               entry,
               sl,
               tp,
+              isBreakeven: false,
               rsi: Number(rsiArr[i].toFixed(1)),
               entryTime: c.time,
               lqLevel: pendingSetup.lqLevel,
@@ -371,6 +390,7 @@ function runBacktest(candles) {
 
   const wins = trades.filter(t => t.result === 'WIN').length;
   const losses = trades.filter(t => t.result === 'LOSS').length;
+  const bes = trades.filter(t => t.result === 'BE').length;
   const totalTrades = trades.length;
   const winRate = totalTrades > 0 ? (wins / totalTrades) * 100 : 0;
   const netProfit = balance - INITIAL_BALANCE;
@@ -382,9 +402,10 @@ function runBacktest(candles) {
   for (const t of trades) {
     const dt = new Date((t.exitTime + 7 * 3600) * 1000);
     const key = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
-    if (!monthlyMap[key]) monthlyMap[key] = { month: key, trades: 0, wins: 0, losses: 0, pnl: 0 };
+    if (!monthlyMap[key]) monthlyMap[key] = { month: key, trades: 0, wins: 0, losses: 0, bes: 0, pnl: 0 };
     monthlyMap[key].trades++;
     if (t.result === 'WIN') monthlyMap[key].wins++;
+    else if (t.result === 'BE') monthlyMap[key].bes++;
     else monthlyMap[key].losses++;
     monthlyMap[key].pnl += t.pnl;
   }
@@ -396,16 +417,17 @@ function runBacktest(candles) {
     updatedAt: Math.floor(Date.now() / 1000),
     config: {
       symbol: SYMBOL, interval: INTERVAL, years: YEARS,
-      spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS, lot: LOT_SIZE,
+      spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS,
+      beTrigger: BE_TRIGGER, beLockPoints: BE_LOCK_POINTS, lot: LOT_SIZE,
       rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN,
       h1ZoneTolerance: H1_ZONE_TOLERANCE, h1ValidHours: H1_SIGNAL_VALID_HOURS,
-      h1UpperZoneOnly: true
+      h1BothZones: true
     },
     candleCount: candles.length,
     startTime: candles[0].time,
     endTime: candles[candles.length - 1].time,
     balance,
-    stats: { totalTrades, wins, losses, winRate, netProfit, profitFactor, maxDrawdownPct },
+    stats: { totalTrades, wins, losses, bes, winRate, netProfit, profitFactor, maxDrawdownPct },
     monthly,
     equityCurve,
     candles: compactCandles,
@@ -419,7 +441,7 @@ function runBacktest(candles) {
     const result = runBacktest(candles);
     fs.writeFileSync('backtest_3y.json', JSON.stringify(result));
     console.log('=== BACKTEST 3 YEARS COMPLETE ===');
-    console.log(`Total Trades: ${result.stats.totalTrades} | Win Rate: ${result.stats.winRate.toFixed(1)}% | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
+    console.log(`Total Trades: ${result.stats.totalTrades} | Win: ${result.stats.wins} | BE: ${result.stats.bes} | Loss: ${result.stats.losses} | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
   } catch (err) {
     console.error('Backtest Error:', err);
     process.exit(1);
