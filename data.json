@@ -1,140 +1,23 @@
 {
-  "meta": {
-    "symbol": "XAUUSD",
-    "timeframe": "M15",
-    "strategy": "BOS-LQ-GAP (SELL ONLY)",
-    "rr": 2,
-    "riskPerTrade": 50,
-    "startingBalance": 1000
-  },
-  "balance": 1050,
-  "peakBalance": 1150,
-  "maxDrawdownPct": 8.7,
-  "lastProcessedTime": 1795796100,
-  "lastPrice": 3614.71,
-  "updatedAt": 1795797273,
+  "updatedAt": 1795824885,
+  "lastPrice": 3655.15,
+  "balance": 1000,
   "openTrade": null,
-  "pendingSetup": {
-    "bosTime": 1795795200,
-    "bosLevel": 3614.68,
-    "spzHigh": 3668.35,
-    "fvgTop": 3632.44,
-    "fvgBottom": 3632.13,
-    "idmHigh": null,
-    "sweptIdm": false,
-    "barsSinceBos": 1,
-    "expiresAt": 1795831200
+  "pendingSetup": null,
+  "stats": {
+    "totalTrades": 0,
+    "wins": 0,
+    "losses": 0,
+    "winRate": 0,
+    "netProfit": 0,
+    "profitFactor": 0,
+    "maxDrawdownPct": 0
   },
-  "trades": [
-    {
-      "id": "T_1795726800",
-      "side": "SELL",
-      "entry": 3567.62,
-      "exit": 3583.11,
-      "sl": 3583.11,
-      "tp": 3536.64,
-      "result": "LOSS",
-      "exitReason": "SL",
-      "pnl": -50,
-      "priceDiff": -15.49,
-      "entryTime": 1795726800,
-      "exitTime": 1795743900,
-      "fvgZone": "3567.62 - 3568.78"
-    },
-    {
-      "id": "T_1795626900",
-      "side": "SELL",
-      "entry": 3507.08,
-      "exit": 3536.75,
-      "sl": 3536.75,
-      "tp": 3447.74,
-      "result": "LOSS",
-      "exitReason": "SL",
-      "pnl": -50,
-      "priceDiff": -29.67,
-      "entryTime": 1795626900,
-      "exitTime": 1795630500,
-      "fvgZone": "3507.08 - 3509.82"
-    },
-    {
-      "id": "T_1795557600",
-      "side": "SELL",
-      "entry": 3553.28,
-      "exit": 3496.22,
-      "sl": 3581.81,
-      "tp": 3496.22,
-      "result": "WIN",
-      "exitReason": "TP",
-      "pnl": 100,
-      "priceDiff": 57.06,
-      "entryTime": 1795557600,
-      "exitTime": 1795607100,
-      "fvgZone": "3553.28 - 3556.64"
-    },
-    {
-      "id": "T_1795523400",
-      "side": "SELL",
-      "entry": 3634.61,
-      "exit": 3559.81,
-      "sl": 3672.01,
-      "tp": 3559.81,
-      "result": "WIN",
-      "exitReason": "TP",
-      "pnl": 100,
-      "priceDiff": 74.8,
-      "entryTime": 1795523400,
-      "exitTime": 1795535100,
-      "fvgZone": "3634.61 - 3639.32"
-    },
-    {
-      "id": "T_1795478400",
-      "side": "SELL",
-      "entry": 3631.1,
-      "exit": 3652.22,
-      "sl": 3652.22,
-      "tp": 3588.86,
-      "result": "LOSS",
-      "exitReason": "SL",
-      "pnl": -50,
-      "priceDiff": -21.12,
-      "entryTime": 1795478400,
-      "exitTime": 1795480200,
-      "fvgZone": "3631.1 - 3632.64"
-    }
-  ],
   "equityCurve": [
     {
-      "time": 1795361400,
+      "time": 1795374900,
       "value": 1000
-    },
-    {
-      "time": 1795480200,
-      "value": 950
-    },
-    {
-      "time": 1795535100,
-      "value": 1050
-    },
-    {
-      "time": 1795607100,
-      "value": 1150
-    },
-    {
-      "time": 1795630500,
-      "value": 1100
-    },
-    {
-      "time": 1795743900,
-      "value": 1050
     }
   ],
-  "stats": {
-    "totalTrades": 5,
-    "wins": 2,
-    "losses": 3,
-    "winRate": 40,
-    "netProfit": 50,
-    "profitFactor": 1.33,
-    "maxDrawdownPct": 8.7
-  }
+  "trades": []
 }
