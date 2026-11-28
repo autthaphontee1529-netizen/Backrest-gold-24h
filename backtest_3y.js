@@ -13,8 +13,8 @@ const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
 const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด BOS (แท่ง M15)
 
 // H1 Upstream Filter Config
-const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวรับ/แนวต้าน/Spz บน H1 ($3.00 = 300 จุด)
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนโซน (ชั่วโมง)
+const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวต้านหรือ Spz ด้านบนบน H1 ($3.00 = 300 จุด)
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวต้าน/Spz ด้านบน (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -111,9 +111,9 @@ function buildH1Candles(m15Candles) {
   return Array.from(h1Map.values()).sort((a, b) => a.time - b.time);
 }
 
-// หาจังหวะ H1 เกิดแท่งแดงกลืนเขียวแบบเต็มแท่ง + ชนแนวรับ/แนวต้าน/Spz บน H1
+// หาจังหวะ H1 เกิดแท่งแดงกลืนเขียวแบบเต็มแท่ง + ชนแนวต้านหรือ Spz ด้านบนบน H1 เท่านั้น
 function computeH1TriggerTimes(h1Candles) {
-  const zones = [];
+  const upperZones = []; // เก็บเฉพาะแนวต้านหรือ Supply Zone (Spz) ด้านบนบน H1
   const triggers = [];
 
   for (let i = 3; i < h1Candles.length - 3; i++) {
@@ -124,14 +124,7 @@ function computeH1TriggerTimes(h1Candles) {
       for (let j = check - 3; j <= check + 3; j++) {
         if (j !== check && h1Candles[j].high >= h) { isHigh = false; break; }
       }
-      if (isHigh) zones.push({ type: 'RES_SPZ', price: h, time: h1Candles[check].time });
-
-      const l = h1Candles[check].low;
-      let isLow = true;
-      for (let j = check - 3; j <= check + 3; j++) {
-        if (j !== check && h1Candles[j].low <= l) { isLow = false; break; }
-      }
-      if (isLow) zones.push({ type: 'SUP', price: l, time: h1Candles[check].time });
+      if (isHigh) upperZones.push({ type: 'RES_SPZ', price: h, time: h1Candles[check].time });
     }
 
     const prev = h1Candles[i - 1];
@@ -141,18 +134,15 @@ function computeH1TriggerTimes(h1Candles) {
     const currRed = curr.close < curr.open;
     const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
 
-    if (prevGreen && currRed && fullEngulf && zones.length > 0) {
-      const recentZones = zones.slice(-60);
+    if (prevGreen && currRed && fullEngulf && upperZones.length > 0) {
+      const recentZones = upperZones.slice(-60);
       const testHigh = Math.max(curr.high, prev.high);
-      const testLow = Math.min(curr.low, prev.low);
 
-      const hitZone = recentZones.some(z => {
-        const touchHigh = Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
-        const touchLow = Math.abs(testLow - z.price) <= H1_ZONE_TOLERANCE;
-        return touchHigh || touchLow;
+      const hitUpperZone = recentZones.some(z => {
+        return Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
       });
 
-      if (hitZone) {
+      if (hitUpperZone) {
         triggers.push(curr.time + 3600);
       }
     }
@@ -241,7 +231,7 @@ function runBacktest(candles) {
   const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
   const h1Candles = buildH1Candles(candles);
   const h1Triggers = computeH1TriggerTimes(h1Candles);
-  console.log(`พบสัญญาณ H1 แดงกลืนเขียวเต็มแท่งชนโซนทั้งหมด ${h1Triggers.length} ครั้ง`);
+  console.log(`พบสัญญาณ H1 แดงกลืนเขียวเต็มแท่งชนแนวต้าน/Spz ด้านบนทั้งหมด ${h1Triggers.length} ครั้ง`);
 
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
@@ -314,8 +304,8 @@ function runBacktest(candles) {
         if (pendingSetup.sweptLq && c.high >= pendingSetup.fvgBottom) {
           if (isRejectionCandle(c, pendingSetup.spzHigh) && passRsiCondition(rsiArr, i)) {
             const entry = c.close - SPREAD;
-            const sl = entry + SL_POINTS; // ตั้ง SL 500 จุด ($5.00) เหนือจุดเข้า
-            const tp = entry - TP_POINTS; // ตั้ง TP 1,000 จุด ($10.00) ต่ำกว่าจุดเข้า
+            const sl = entry + SL_POINTS;
+            const tp = entry - TP_POINTS;
 
             openTrade = {
               side: 'SELL',
@@ -408,7 +398,8 @@ function runBacktest(candles) {
       symbol: SYMBOL, interval: INTERVAL, years: YEARS,
       spread: SPREAD, tpPoints: TP_POINTS, slPoints: SL_POINTS, lot: LOT_SIZE,
       rsiPeriod: RSI_PERIOD, rsiUpper: RSI_UPPER, rsiMidMin: RSI_MID_MIN,
-      h1ZoneTolerance: H1_ZONE_TOLERANCE, h1ValidHours: H1_SIGNAL_VALID_HOURS
+      h1ZoneTolerance: H1_ZONE_TOLERANCE, h1ValidHours: H1_SIGNAL_VALID_HOURS,
+      h1UpperZoneOnly: true
     },
     candleCount: candles.length,
     startTime: candles[0].time,

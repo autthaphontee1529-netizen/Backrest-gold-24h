@@ -12,8 +12,8 @@ const SWING_LOOKBACK = 3;
 const MAX_SETUP_BARS = 80;
 
 // H1 Upstream Filter Config
-const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวรับ/แนวต้าน/Spz บน H1 ($3.00 = 300 จุด)
-const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนโซน (ชั่วโมง)
+const H1_ZONE_TOLERANCE = 3.00;  // ระยะชนแนวต้านหรือ Spz ด้านบนบน H1 ($3.00 = 300 จุด)
+const H1_SIGNAL_VALID_HOURS = 12;// อายุสัญญาณ H1 แดงกลืนเขียวชนแนวต้าน/Spz ด้านบน (ชั่วโมง)
 
 // RSI Filter Config
 const RSI_PERIOD = 14;
@@ -74,7 +74,7 @@ function buildH1Candles(m15Candles) {
 }
 
 function computeH1TriggerTimes(h1Candles) {
-  const zones = [];
+  const upperZones = [];
   const triggers = [];
 
   for (let i = 3; i < h1Candles.length - 3; i++) {
@@ -85,14 +85,7 @@ function computeH1TriggerTimes(h1Candles) {
       for (let j = check - 3; j <= check + 3; j++) {
         if (j !== check && h1Candles[j].high >= h) { isHigh = false; break; }
       }
-      if (isHigh) zones.push({ type: 'RES_SPZ', price: h });
-
-      const l = h1Candles[check].low;
-      let isLow = true;
-      for (let j = check - 3; j <= check + 3; j++) {
-        if (j !== check && h1Candles[j].low <= l) { isLow = false; break; }
-      }
-      if (isLow) zones.push({ type: 'SUP', price: l });
+      if (isHigh) upperZones.push({ type: 'RES_SPZ', price: h });
     }
 
     const prev = h1Candles[i - 1];
@@ -102,18 +95,15 @@ function computeH1TriggerTimes(h1Candles) {
     const currRed = curr.close < curr.open;
     const fullEngulf = (curr.open >= prev.close) && (curr.close <= prev.open) && (curr.high >= prev.high) && (curr.low <= prev.low);
 
-    if (prevGreen && currRed && fullEngulf && zones.length > 0) {
-      const recentZones = zones.slice(-60);
+    if (prevGreen && currRed && fullEngulf && upperZones.length > 0) {
+      const recentZones = upperZones.slice(-60);
       const testHigh = Math.max(curr.high, prev.high);
-      const testLow = Math.min(curr.low, prev.low);
 
-      const hitZone = recentZones.some(z => {
-        const touchHigh = Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
-        const touchLow = Math.abs(testLow - z.price) <= H1_ZONE_TOLERANCE;
-        return touchHigh || touchLow;
+      const hitUpperZone = recentZones.some(z => {
+        return Math.abs(testHigh - z.price) <= H1_ZONE_TOLERANCE || (testHigh >= z.price && curr.close <= z.price + H1_ZONE_TOLERANCE);
       });
 
-      if (hitZone) triggers.push(curr.time + 3600);
+      if (hitUpperZone) triggers.push(curr.time + 3600);
     }
   }
   return triggers;
@@ -168,7 +158,8 @@ function passRsiCondition(rsiArr, idx) {
 function isSwingHigh(candles, idx, lb) {
   const h = candles[idx].high;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i !== idx && candles[i].high >= h) return false;
+    if (i === idx) continue;
+    if (candles[i].high >= h) return false;
   }
   return true;
 }
@@ -176,7 +167,8 @@ function isSwingHigh(candles, idx, lb) {
 function isSwingLow(candles, idx, lb) {
   const l = candles[idx].low;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i !== idx && candles[i].low <= l) return false;
+    if (i === idx) continue;
+    if (candles[i].low <= l) return false;
   }
   return true;
 }
@@ -240,8 +232,8 @@ function simulate(candles) {
         if (!pendingSetup.sweptIdm && c.high > pendingSetup.lqLevel) pendingSetup.sweptIdm = true;
         if (pendingSetup.sweptIdm && c.high >= pendingSetup.fvgBottom && isRejectionCandle(c, pendingSetup.spzHigh) && passRsiCondition(rsiArr, i)) {
           const entry = c.close - SPREAD;
-          const sl = entry + SL_POINTS; // ตั้ง SL 500 จุด ($5.00)
-          const tp = entry - TP_POINTS; // ตั้ง TP 1,000 จุด ($10.00)
+          const sl = entry + SL_POINTS;
+          const tp = entry - TP_POINTS;
           openTrade = { side: 'SELL', lot: LOT_SIZE, entry, sl, tp, rsi: Number(rsiArr[i].toFixed(1)), entryTime: c.time };
           pendingSetup = null;
           continue;
