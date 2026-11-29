@@ -1,28 +1,26 @@
 const fs = require('fs');
 
-// ================= CONFIG (PURE PRICE ACTION - BUY ONLY, NO INDICATORS) =================
+// ================= CONFIG (SINGLE SETUP: STRONG DMZ + SIDEWAYS SPZ | BUY ONLY | SL BELOW SWING | RR 1:2) =================
 const SYMBOL = 'PAXGUSDT';
-const LTF_INTERVAL = '5m';       // ดึงแท่ง M5 ย้อนหลัง 3 ปี แล้วรวมเป็น M15 เป๊ะๆ
+const INTERVAL = '15m';
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
-const SL_BUFFER = 0.20;          // เผื่อระยะใต้ DMZ / ใต้สวิง ($0.20 = 20 จุด)
-const MIN_RISK_POINTS = 0.50;    // ระยะ SL ขั้นต่ำ ($0.50 = 50 จุด)
-const MAX_RISK_POINTS = 10.00;   // เพดาน SL สูงสุดไม่เกิน $10.00 ที่ Lot 0.01
+const SL_BUFFER = 0.20;          // เผื่อระยะใต้สวิง/ใต้กรอบ DMZ+SPZ ($0.20 = 20 จุด)
+const MIN_RISK_POINTS = 0.50;    // ระยะ SL ขั้นต่ำกันหารศูนย์ ($0.50 = 50 จุด) [ไม่จำกัดเพดาน $10 -> วางใต้สวิงจริงเท่านั้น]
 const RR_RATIO = 2.0;            // เป้าทำกำไร RR 1 : 2
 const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
 
-// กฎหา DMZ ที่แข็งแกร่ง (M15): โดจิ + แท่งเขียวพุ่งเต็มเนื้อแรงๆ
-const DOJI_MAX_BODY_RATIO = 0.30;      // โดจิ: เนื้อเทียน <= 30% ของทั้งแท่ง
-const IMPULSE_MIN_BODY_RATIO = 0.70;   // แท่งพุ่งเต็มเนื้อ: เนื้อเขียว >= 70% ของทั้งแท่ง
-const IMPULSE_MIN_RANGE_MULT = 1.4;    // ความยาวแท่งพุ่ง >= 1.4 เท่าของค่าเฉลี่ย 10 แท่งก่อนหน้า
-
-// กฎโครงสร้าง BOS / CHoCH
-const M15_SWING_LB = 3;          // ระยะหา Swing High/Low บน M15
-const M5_SWING_LB = 2;           // ระยะหา Swing High/Low บน M5 (เช็ก CHoCH)
-const MAX_SETUP_M15_BARS = 80;   // อายุของ Setup หลังเกิด BOS (แท่ง M15)
-const REJ_MIN_LOWER_WICK = 0.35; // ไส้ล่างรีเจค >= 35% ของความยาวแท่ง
-// ========================================================================================
+// กฎหา DMZ + กรอบไซด์เวย์ (SPZ) ที่แข็งแกร่งบน M15
+const SPZ_MIN_BARS = 6;          // กรอบไซด์เวย์ต้องสะสมอย่างน้อย 6 แท่ง M15 (1.5 ชม.)
+const SPZ_MAX_BARS = 20;         // เช็กกรอบไซด์เวย์ย้อนหลังสูงสุด 20 แท่ง M15 (5 ชม.)
+const SPZ_MAX_HEIGHT_MULT = 4.5; // ความสูงกรอบไซด์เวย์ต้องกระชับ (<= 4.5 เท่าของค่าเฉลี่ยแท่ง M15)
+const BREAKOUT_BODY_RATIO = 0.60;// แท่งเบรกเอาท์ออกจากกรอบต้องเป็นแท่งเขียวเนื้อเต็ม >= 60%
+const BREAKOUT_RANGE_MULT = 1.35;// แท่งเบรกเอาท์ต้องยาวกว่าค่าเฉลี่ย >= 1.35 เท่า
+const MIN_RALLY_MULT = 1.5;      // หลังเบรกกรอบ ราคาต้องพุ่งขึ้นไปอย่างน้อย 1.5 เท่าของความสูงกรอบ SPZ เพื่อยืนยันว่า DMZ+SPZ แข็งจริง
+const MAX_ZONE_AGE_BARS = 140;   // อายุของโซน DMZ+SPZ หลังเบรก (แท่ง M15 ~35 ชม.)
+const REJ_MIN_LOWER_WICK = 0.35; // ไส้ล่างรีเจค >= 35% ตอนย่อแตะโซน
+// =========================================================================================================================
 
 const ENDPOINTS = [
   'https://api.binance.com/api/v3/klines',
@@ -31,11 +29,11 @@ const ENDPOINTS = [
   'https://api2.binance.com/api/v3/klines'
 ];
 
-async function fetchKlinesChunk(interval, startTime, endTime) {
+async function fetchKlinesChunk(startTime, endTime) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const base = ENDPOINTS[attempt % ENDPOINTS.length];
-    const url = `${base}?symbol=${SYMBOL}&interval=${interval}&startTime=${startTime}&endTime=${endTime}&limit=1000`;
+    const url = `${base}?symbol=${SYMBOL}&interval=${INTERVAL}&startTime=${startTime}&endTime=${endTime}&limit=1000`;
     try {
       const res = await fetch(url, {
         headers: {
@@ -64,24 +62,24 @@ async function fetchKlinesChunk(interval, startTime, endTime) {
   throw lastErr;
 }
 
-async function fetchHistoricalM5(years) {
+async function fetchHistoricalCandles(years) {
   const nowMs = Date.now();
   const startMs = nowMs - years * 365 * 24 * 60 * 60 * 1000;
   let currentStart = startMs;
   const allCandles = [];
   let reqCount = 0;
 
-  console.log(`กำลังดึงข้อมูล ${SYMBOL} (${LTF_INTERVAL}) ย้อนหลัง ${years} ปี...`);
+  console.log(`กำลังดึงข้อมูล ${SYMBOL} (${INTERVAL}) ย้อนหลัง ${years} ปี...`);
   while (currentStart < nowMs) {
-    const chunk = await fetchKlinesChunk(LTF_INTERVAL, currentStart, nowMs);
+    const chunk = await fetchKlinesChunk(currentStart, nowMs);
     reqCount++;
     if (!chunk.length) break;
     allCandles.push(...chunk);
     const lastTimeMs = chunk[chunk.length - 1].time * 1000;
     if (lastTimeMs <= currentStart) break;
-    currentStart = lastTimeMs + 5 * 60 * 1000;
-    if (reqCount % 20 === 0) {
-      console.log(`ดึงไปแล้ว ${allCandles.length} แท่ง M5 (${reqCount} รอบ)...`);
+    currentStart = lastTimeMs + 15 * 60 * 1000;
+    if (reqCount % 15 === 0) {
+      console.log(`ดึงไปแล้ว ${allCandles.length} แท่ง...`);
       await new Promise(r => setTimeout(r, 120));
     }
   }
@@ -89,195 +87,171 @@ async function fetchHistoricalM5(years) {
   const map = new Map();
   for (const c of allCandles) map.set(c.time, c);
   const sorted = Array.from(map.values()).sort((a, b) => a.time - b.time);
-  console.log(`ดึงข้อมูล M5 สำเร็จทั้งหมด ${sorted.length} แท่ง`);
+  console.log(`ดึงข้อมูลสำเร็จทั้งหมด ${sorted.length} แท่ง`);
   return sorted;
 }
 
-function aggregateM15FromM5(m5Candles) {
-  const map = new Map();
-  const periodSec = 15 * 60;
-  for (let idx = 0; idx < m5Candles.length; idx++) {
-    const c = m5Candles[idx];
-    const bucket = Math.floor(c.time / periodSec) * periodSec;
-    if (!map.has(bucket)) {
-      map.set(bucket, {
-        time: bucket,
-        open: c.open,
-        high: c.high,
-        low: c.low,
-        close: c.close,
-        m5StartIdx: idx,
-        m5EndIdx: idx
-      });
-    } else {
-      const bar = map.get(bucket);
-      if (c.high > bar.high) bar.high = c.high;
-      if (c.low < bar.low) bar.low = c.low;
-      bar.close = c.close;
-      bar.m5EndIdx = idx;
-    }
+function getAvgRange(candles, endIdx, lookback = 20) {
+  const start = Math.max(0, endIdx - lookback);
+  let sum = 0;
+  let count = 0;
+  for (let i = start; i < endIdx; i++) {
+    sum += (candles[i].high - candles[i].low);
+    count++;
   }
-  return Array.from(map.values()).sort((a, b) => a.time - b.time);
+  return count > 0 ? sum / count : 1;
 }
 
-function isDoji(c) {
-  const range = c.high - c.low;
-  if (range <= 0) return false;
-  return (Math.abs(c.close - c.open) / range) <= DOJI_MAX_BODY_RATIO;
-}
-
-function isStrongGreenImpulse(candles, idx) {
-  if (idx < 10) return false;
+// ตรวจจับแท่งเบรกเอาท์แรงๆ ออกจากกรอบไซด์เวย์ (SPZ + DMZ)
+function detectSidewaysDmzBreakout(candles, idx) {
+  if (idx < SPZ_MAX_BARS + 5) return null;
   const c = candles[idx];
   const range = c.high - c.low;
-  if (range <= 0 || c.close <= c.open) return false;
-  const bodyRatio = (c.close - c.open) / range;
-  if (bodyRatio < IMPULSE_MIN_BODY_RATIO) return false;
+  if (range <= 0 || c.close <= c.open) return null;
 
-  let sumRange = 0;
-  for (let k = idx - 10; k < idx; k++) {
-    sumRange += (candles[k].high - candles[k].low);
+  const bodyRatio = (c.close - c.open) / range;
+  const avgRange = getAvgRange(candles, idx - 1, 20);
+  if (bodyRatio < BREAKOUT_BODY_RATIO || range < avgRange * BREAKOUT_RANGE_MULT) return null;
+
+  // ลองหาขนาดกรอบไซด์เวย์ที่เหมาะสมก่อนแท่งเบรกเอาท์ (จาก 6 ถึง 20 แท่ง)
+  for (let len = SPZ_MIN_BARS; len <= SPZ_MAX_BARS; len++) {
+    const start = idx - len;
+    let boxHigh = -Infinity;
+    let boxLow = Infinity;
+    let sumBarRange = 0;
+
+    for (let k = start; k < idx; k++) {
+      if (candles[k].high > boxHigh) boxHigh = candles[k].high;
+      if (candles[k].low < boxLow) boxLow = candles[k].low;
+      sumBarRange += (candles[k].high - candles[k].low);
+    }
+
+    const boxHeight = boxHigh - boxLow;
+    if (boxHeight <= 0) continue;
+
+    // เช็กว่ากรอบไซด์เวย์กระชับ ไม่ใช่เทรนด์ยาว
+    if (boxHeight > avgRange * SPZ_MAX_HEIGHT_MULT) continue;
+
+    // เช็กการแกว่งตัวสลับในกรอบ (มีทั้งแท่งเขียวและแดง และมีการแตะทั้งโซนบนและโซนล่างของกรอบ)
+    const mid = (boxHigh + boxLow) / 2;
+    let upperTouches = 0;
+    let lowerTouches = 0;
+    let greens = 0;
+    let reds = 0;
+    for (let k = start; k < idx; k++) {
+      if (candles[k].high >= mid + boxHeight * 0.20) upperTouches++;
+      if (candles[k].low <= mid - boxHeight * 0.20) lowerTouches++;
+      if (candles[k].close > candles[k].open) greens++;
+      else if (candles[k].close < candles[k].open) reds++;
+    }
+
+    const isRealSideways = upperTouches >= 2 && lowerTouches >= 2 && greens >= 2 && reds >= 2;
+    // แท่งเบรกเอาท์ต้องปิดทะลุขอบบนกรอบ SPZ ชัดเจน
+    const brokeOutCleanly = c.close > boxHigh && c.open <= boxHigh + avgRange * 0.3;
+
+    if (isRealSideways && brokeOutCleanly) {
+      return {
+        breakoutIdx: idx,
+        startTime: candles[start].time,
+        dmzTop: boxHigh,
+        dmzBottom: boxLow,
+        boxHeight,
+        rallyConfirmed: (c.high - boxHigh) >= (boxHeight * MIN_RALLY_MULT),
+        peakHigh: c.high
+      };
+    }
   }
-  const avgRange = sumRange / 10;
-  return avgRange > 0 && range >= avgRange * IMPULSE_MIN_RANGE_MULT;
+  return null;
 }
 
-function hasLowerWickReject(c) {
+function isZoneEntryCandle(c, dmzBottom) {
+  if (c.close <= dmzBottom) return false; // ห้ามปิดหลุดใต้กรอบ DMZ+SPZ
   const range = c.high - c.low;
   if (range <= 0) return false;
   const lowerWick = Math.min(c.open, c.close) - c.low;
-  return (lowerWick / range) >= REJ_MIN_LOWER_WICK;
+  const hasRejectWick = (lowerWick / range) >= REJ_MIN_LOWER_WICK;
+  const isGreen = c.close > c.open;
+  return hasRejectWick || isGreen;
 }
 
-function isSwingHigh(candles, idx, lb) {
-  if (idx < lb || idx + lb >= candles.length) return false;
-  const h = candles[idx].high;
-  for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i !== idx && candles[i].high >= h) return false;
-  }
-  return true;
-}
-
-function isSwingLow(candles, idx, lb) {
-  if (idx < lb || idx + lb >= candles.length) return false;
-  const l = candles[idx].low;
-  for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i !== idx && candles[i].low <= l) return false;
-  }
-  return true;
-}
-
-function buildSlTp(entry, rawSlLevel) {
-  let sl = rawSlLevel - SL_BUFFER;
-  if (sl >= entry - MIN_RISK_POINTS) sl = entry - MIN_RISK_POINTS;
-  if (entry - sl > MAX_RISK_POINTS) sl = entry - MAX_RISK_POINTS;
-  const riskPoints = entry - sl;
-  const tp = entry + (riskPoints * RR_RATIO);
-  return { sl, tp, riskPoints };
-}
-
-function runBacktest(m5Candles, m15Candles) {
+function runBacktest(candles) {
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
   let maxDrawdownPct = 0;
 
   const trades = [];
-  const equityCurve = [{ time: m15Candles[0].time, value: balance }];
+  const equityCurve = [{ time: candles[0].time, value: balance }];
 
-  let lastM15SwingHigh = null;
-  let candidateDmz = null;   // โซน DMZ แข็งแกร่งล่าสุด (โดจิ + แท่งพุ่งเต็มเนื้อ)
-  let activeSetup = null;    // Setup ที่ผ่าน BOS แล้ว รอราคากลับลงมาหา DMZ
+  let activeZone = null; // เก็บกรอบ DMZ + SPZ ล่าสุดที่เบรกพุ่งขึ้นไปแล้ว
   let openTrade = null;
 
-  for (let i = 15; i < m15Candles.length; i++) {
-    const c15 = m15Candles[i];
+  for (let i = SPZ_MAX_BARS + 5; i < candles.length; i++) {
+    const c = candles[i];
 
-    // อัปเดต Swing High บน M15
-    const checkIdx = i - M15_SWING_LB;
-    if (isSwingHigh(m15Candles, checkIdx, M15_SWING_LB)) {
-      lastM15SwingHigh = { idx: checkIdx, price: m15Candles[checkIdx].high, time: m15Candles[checkIdx].time };
-    }
-
-    // 1. ตรวจจับ DMZ ที่แข็งแกร่งบน M15: แท่งก่อนหน้าเป็นโดจิ (1-2 แท่ง) + แท่งปัจจุบันเป็นแท่งเขียวพุ่งเต็มเนื้อแรงๆ
-    if (isStrongGreenImpulse(m15Candles, i)) {
-      const prev1 = m15Candles[i - 1];
-      const prev2 = m15Candles[i - 2];
-      if (isDoji(prev1) || isDoji(prev2)) {
-        const dojiBar = isDoji(prev1) ? prev1 : prev2;
-        candidateDmz = {
-          idx: i,
-          time: dojiBar.time,
-          top: Math.max(dojiBar.high, c15.open),
-          bottom: Math.min(dojiBar.low, c15.low)
-        };
-      }
-    }
-
-    // 2. ถ้ามีออเดอร์เปิดอยู่ ตรวจ TP / SL ด้วยแท่ง M5 ภายในแท่ง M15 นี้เพื่อความแม่นยำ
+    // 1. เช็กปิดออเดอร์ TP / SL
     if (openTrade) {
-      let closed = false;
-      for (let m = c15.m5StartIdx; m <= c15.m5EndIdx; m++) {
-        const c5 = m5Candles[m];
-        if (c5.time <= openTrade.entryTime) continue;
+      let exitPrice = null;
+      let exitReason = null;
 
-        let exitPrice = null;
-        let exitReason = null;
-        if (c5.low <= openTrade.sl) {
-          exitPrice = openTrade.sl;
-          exitReason = 'SL';
-        } else if (c5.high >= openTrade.tp) {
-          exitPrice = openTrade.tp;
-          exitReason = 'TP';
-        }
-
-        if (exitReason) {
-          const isWin = exitReason === 'TP';
-          const priceDiff = exitPrice - openTrade.entry;
-          const pnl = priceDiff * (LOT_SIZE * 100);
-          balance += pnl;
-          if (balance > peakBalance) peakBalance = balance;
-          const ddPct = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
-          if (ddPct > maxDrawdownPct) maxDrawdownPct = ddPct;
-
-          trades.push({
-            ...openTrade,
-            exit: exitPrice,
-            exitTime: c5.time,
-            exitReason,
-            result: isWin ? 'WIN' : 'LOSS',
-            pnl,
-            priceDiff,
-            balanceAfter: balance
-          });
-          equityCurve.push({ time: c5.time, value: balance });
-          openTrade = null;
-          closed = true;
-          break;
-        }
+      if (c.low <= openTrade.sl) {
+        exitPrice = openTrade.sl;
+        exitReason = 'SL';
+      } else if (c.high >= openTrade.tp) {
+        exitPrice = openTrade.tp;
+        exitReason = 'TP';
       }
-      if (closed || openTrade) continue;
+
+      if (exitReason) {
+        const isWin = exitReason === 'TP';
+        const priceDiff = exitPrice - openTrade.entry;
+        const pnl = priceDiff * (LOT_SIZE * 100);
+        balance += pnl;
+        if (balance > peakBalance) peakBalance = balance;
+        const ddPct = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
+        if (ddPct > maxDrawdownPct) maxDrawdownPct = ddPct;
+
+        trades.push({
+          ...openTrade,
+          exit: exitPrice,
+          exitTime: c.time,
+          exitReason,
+          result: isWin ? 'WIN' : 'LOSS',
+          pnl,
+          priceDiff,
+          balanceAfter: balance
+        });
+        equityCurve.push({ time: c.time, value: balance });
+        openTrade = null;
+      }
+      continue;
     }
 
-    // 3. ถ้ามี Setup ที่เกิด BOS แล้ว รอราคากลับลงมาหา DMZ
-    if (activeSetup) {
-      // หมดอายุหรือราคาปิดหลุดใต้ DMZ ทะลุโครงสร้าง
-      if (i - activeSetup.bosIdx > MAX_SETUP_M15_BARS || c15.close < activeSetup.dmzBottom - SL_BUFFER) {
-        activeSetup = null;
-      } else {
-        // อัปเดตยอดสูงสุดก่อนย่อ เพื่อนับจำนวนแท่งตอนย่อลงมา (เร็วแท่งเดียว vs เทรนด์เรื่อยๆ)
-        if (!activeSetup.touchedDmz && c15.high > activeSetup.peakHigh) {
-          activeSetup.peakHigh = c15.high;
-          activeSetup.peakIdx = i;
+    // 2. ถ้ามีโซน DMZ+SPZ รออยู่ -> ตรวจจังหวะพุ่งยืนยัน และจังหวะย่อกลับมาแตะโซน
+    if (activeZone) {
+      // อัปเดตยอดสูงสุดหลังเบรก เพื่อเช็กว่าพุ่งออกจากกรอบแรงพอหรือยัง
+      if (c.high > activeZone.peakHigh) {
+        activeZone.peakHigh = c.high;
+        if ((activeZone.peakHigh - activeZone.dmzTop) >= (activeZone.boxHeight * MIN_RALLY_MULT)) {
+          activeZone.rallyConfirmed = true;
         }
+      }
 
-        // เช็กว่าราคาลงมาแตะ DMZ แล้วหรือยัง
-        if (!activeSetup.touchedDmz && c15.low <= activeSetup.dmzTop && c15.low >= activeSetup.dmzBottom - SL_BUFFER) {
-          const dropBars = i - activeSetup.peakIdx;
+      // ถ้าหมดอายุ หรือราคาปิดหลุดใต้กรอบ DMZ+SPZ -> ล้างโซน
+      if ((i - activeZone.breakoutIdx) > MAX_ZONE_AGE_BARS || c.close < activeZone.dmzBottom) {
+        activeZone = null;
+      } else if (activeZone.rallyConfirmed && i > activeZone.breakoutIdx + 2) {
+        // ราคาย่อกลับมาแตะขอบบนหรือมุดเข้ากรอบ DMZ+SPZ
+        if (c.low <= activeZone.dmzTop && c.low >= activeZone.dmzBottom - SL_BUFFER) {
+          if (isZoneEntryCandle(c, activeZone.dmzBottom)) {
+            const entry = c.close + SPREAD;
+            // SL ตั้งใต้สวิง/ใต้กรอบ DMZ+SPZ เท่านั้น (ไม่หั่น $10)
+            const rawSwingLow = Math.min(activeZone.dmzBottom, c.low);
+            let sl = rawSwingLow - SL_BUFFER;
+            if (entry - sl < MIN_RISK_POINTS) sl = entry - MIN_RISK_POINTS;
 
-          // ข้อ 3: ลงมาเร็วในแท่งเดียว M15 -> เข้า BUY ได้เลย, SL ตั้งใต้ DMZ
-          if (dropBars <= 1 && c15.close >= activeSetup.dmzBottom) {
-            const entry = c15.close + SPREAD;
-            const { sl, tp, riskPoints } = buildSlTp(entry, activeSetup.dmzBottom);
+            const riskPoints = entry - sl;
+            const tp = entry + (riskPoints * RR_RATIO); // RR 1:2
+
             openTrade = {
               side: 'BUY',
               lot: LOT_SIZE,
@@ -286,125 +260,25 @@ function runBacktest(m5Candles, m15Candles) {
               tp,
               riskPoints: Number(riskPoints.toFixed(2)),
               rr: RR_RATIO,
-              entryType: 'FAST_DROP_1BAR',
-              bestZone: 'DMZ (Fast)',
-              entryTime: c15.time,
-              dmzTop: activeSetup.dmzTop,
-              dmzBottom: activeSetup.dmzBottom,
-              demandLow: activeSetup.dmzBottom
+              entryType: 'DMZ_SPZ_SIDEWAYS',
+              bestZone: 'DMZ + SPZ',
+              entryTime: c.time,
+              dmzTop: activeZone.dmzTop,
+              dmzBottom: activeZone.dmzBottom,
+              demandLow: activeZone.dmzBottom
             };
-            activeSetup = null;
+            activeZone = null; // ใช้โซนนี้เข้าแล้ว 1 ครั้ง
             continue;
-          } else {
-            // ข้อ 4: ลงมาเป็นเทรนด์เรื่อยๆ -> บันทึกสวิงที่แตะ DMZ รอบแรก แล้วเข้าโหมดสแกน LTF (M5 CHoCH -> Retest -> HL + Reject + M5 Green)
-            activeSetup.touchedDmz = true;
-            activeSetup.firstTouchLow = c15.low;
-            activeSetup.touchM5Idx = c15.m5StartIdx;
-            activeSetup.chochConfirmed = false;
-            activeSetup.chochLevel = null;
-            activeSetup.retestRejCount = 0;
-            activeSetup.retestLow = null;
-          }
-        }
-
-        // ข้อ 4 (ต่อ): เมื่อลงมาเป็นเทรนด์และแตะ DMZ แล้ว -> สแกนแท่ง M5 ภายในแท่ง M15 ปัจจุบัน
-        if (activeSetup && activeSetup.touchedDmz) {
-          for (let m = c15.m5StartIdx; m <= c15.m5EndIdx; m++) {
-            const c5 = m5Candles[m];
-            // ถ้าหลุดสวิงที่แตะ DMZ รอบแรก -> ยกเลิก Setup
-            if (c5.close < activeSetup.firstTouchLow - SL_BUFFER) {
-              activeSetup = null;
-              break;
-            }
-            // อัปเดตสวิงต่ำสุดตอนแตะ DMZ รอบแรกก่อนเกิด CHoCH
-            if (!activeSetup.chochConfirmed && c5.low < activeSetup.firstTouchLow) {
-              activeSetup.firstTouchLow = c5.low;
-            }
-
-            // หา Swing High ย่อยบน M5 เพื่อเช็ก CHoCH
-            const m5Check = m - M5_SWING_LB;
-            if (!activeSetup.chochConfirmed && m5Check >= activeSetup.touchM5Idx - 6 && isSwingHigh(m5Candles, m5Check, M5_SWING_LB)) {
-              activeSetup.chochLevel = m5Candles[m5Check].high;
-            }
-
-            // ตรวจว่าส่ง CHoCH ขาขึ้นบน M5 ได้แล้วหรือยัง
-            if (!activeSetup.chochConfirmed && activeSetup.chochLevel !== null && c5.close > activeSetup.chochLevel) {
-              activeSetup.chochConfirmed = true;
-              activeSetup.chochHigh = c5.high;
-              continue;
-            }
-
-            // หลังส่ง CHoCH ได้แล้ว -> รอราคาลงมาเทสใกล้ๆ สวิงที่แตะ DMZ รอบแรก
-            if (activeSetup.chochConfirmed) {
-              if (c5.high > activeSetup.chochHigh) activeSetup.chochHigh = c5.high;
-
-              // โซนเทสใกล้ๆ สวิงรอบแรก (ไม่หลุด firstTouchLow และย่อลงมาในระยะ 60% ของคลื่น CHoCH หรือเข้าใกล้ DMZ)
-              const retestZoneTop = Math.max(
-                activeSetup.dmzTop,
-                activeSetup.firstTouchLow + (activeSetup.chochHigh - activeSetup.firstTouchLow) * 0.65
-              );
-
-              if (c5.low <= retestZoneTop && c5.low > activeSetup.firstTouchLow) {
-                // เช็กการรีเจคซ้ำๆ (แทนพฤติกรรม M1 รีเจคซ้ำๆ + ยกโลว์เฉียงขึ้น)
-                if (hasLowerWickReject(c5) || isDoji(c5)) {
-                  activeSetup.retestRejCount += 1;
-                }
-                const isHigherLow = c5.low > activeSetup.firstTouchLow &&
-                  (activeSetup.retestLow === null || c5.low >= activeSetup.retestLow - 0.15);
-                if (activeSetup.retestLow === null || c5.low < activeSetup.retestLow) {
-                  activeSetup.retestLow = c5.low;
-                }
-
-                // M5 ปิดเขียว + ยกโลว์ + เกิดรีเจค -> เข้า BUY ได้เลย, SL ใต้สวิงที่แตะ DMZ รอบแรก
-                const m5CloseGreen = c5.close > c5.open;
-                if (m5CloseGreen && isHigherLow && activeSetup.retestRejCount >= 1) {
-                  const entry = c5.close + SPREAD;
-                  const { sl, tp, riskPoints } = buildSlTp(entry, activeSetup.firstTouchLow);
-                  openTrade = {
-                    side: 'BUY',
-                    lot: LOT_SIZE,
-                    entry,
-                    sl,
-                    tp,
-                    riskPoints: Number(riskPoints.toFixed(2)),
-                    rr: RR_RATIO,
-                    entryType: 'TREND_CHOCH_RETEST',
-                    bestZone: 'DMZ (CHoCH+HL)',
-                    entryTime: c5.time,
-                    dmzTop: activeSetup.dmzTop,
-                    dmzBottom: activeSetup.dmzBottom,
-                    firstTouchLow: activeSetup.firstTouchLow,
-                    demandLow: activeSetup.firstTouchLow
-                  };
-                  activeSetup = null;
-                  break;
-                }
-              }
-            }
           }
         }
       }
     }
 
-    // 4. รอเกิด Bullish BOS บน M15 (ปิดทะลุ Swing High ล่าสุด) โดยต้องมี DMZ แข็งแกร่งรองรับอยู่ด้านล่าง
-    if (!activeSetup && !openTrade && candidateDmz && lastM15SwingHigh && i > lastM15SwingHigh.idx) {
-      if (c15.close > lastM15SwingHigh.price && candidateDmz.idx <= i && (i - candidateDmz.idx) <= 25) {
-        activeSetup = {
-          bosIdx: i,
-          bosTime: c15.time,
-          bosLevel: lastM15SwingHigh.price,
-          dmzTop: candidateDmz.top,
-          dmzBottom: candidateDmz.bottom,
-          peakHigh: c15.high,
-          peakIdx: i,
-          touchedDmz: false,
-          firstTouchLow: null,
-          chochConfirmed: false,
-          chochLevel: null,
-          retestRejCount: 0,
-          retestLow: null
-        };
-        lastM15SwingHigh = null;
+    // 3. สแกนหากรอบ DMZ + SPZ ใหม่ (ถ้ายังไม่มีออเดอร์เปิด)
+    if (!openTrade) {
+      const newZone = detectSidewaysDmzBreakout(candles, i);
+      if (newZone) {
+        activeZone = newZone;
       }
     }
   }
@@ -430,28 +304,28 @@ function runBacktest(m5Candles, m15Candles) {
   }
   const monthly = Object.values(monthlyMap).sort((a, b) => b.month.localeCompare(a.month));
 
-  const compactCandles = m15Candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
+  const compactCandles = candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
 
   return {
     updatedAt: Math.floor(Date.now() / 1000),
     config: {
       symbol: SYMBOL,
-      interval: '15m (+M5/M1 LTF)',
+      interval: INTERVAL,
       years: YEARS,
       side: 'BUY',
-      strategy: 'PURE_PRICE_ACTION_DMZ_BOS_CHOCH',
+      strategy: 'SINGLE_SETUP_DMZ_SPZ_SIDEWAYS',
       spread: SPREAD,
+      slPlacement: 'BELOW_SWING_ONLY_NO_CAP',
       rrRatio: RR_RATIO,
       lot: LOT_SIZE,
-      maxRiskPoints: MAX_RISK_POINTS,
       indicators: 'NONE'
     },
-    candleCount: m15Candles.length,
-    startTime: m15Candles[0].time,
-    endTime: m15Candles[m15Candles.length - 1].time,
+    candleCount: candles.length,
+    startTime: candles[0].time,
+    endTime: candles[candles.length - 1].time,
     balance,
     openTrade,
-    activeSetup,
+    activeSetup: activeZone,
     stats: { totalTrades, wins, losses, winRate, netProfit, profitFactor, maxDrawdownPct },
     monthly,
     equityCurve,
@@ -462,12 +336,10 @@ function runBacktest(m5Candles, m15Candles) {
 
 (async () => {
   try {
-    const m5Candles = await fetchHistoricalM5(YEARS);
-    const m15Candles = aggregateM15FromM5(m5Candles);
-    console.log(`รวมแท่ง M15 ได้ทั้งหมด ${m15Candles.length} แท่ง`);
-    const result = runBacktest(m5Candles, m15Candles);
+    const candles = await fetchHistoricalCandles(YEARS);
+    const result = runBacktest(candles);
     fs.writeFileSync('backtest_3y.json', JSON.stringify(result));
-    console.log('=== BACKTEST 3 YEARS (PURE PRICE ACTION: DMZ + BOS + FAST/CHOCH) COMPLETE ===');
+    console.log('=== BACKTEST 3 YEARS (SINGLE SETUP: DMZ + SPZ SIDEWAYS | SL BELOW SWING | RR 1:2) COMPLETE ===');
     console.log(`Total Trades: ${result.stats.totalTrades} | Win Rate: ${result.stats.winRate.toFixed(1)}% | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
   } catch (err) {
     console.error('Backtest Error:', err);
