@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gold M15 Backtest 3 Years (BUY Strategy)</title>
+  <title>Gold M15 Pure Price Action — Live & 3Y Backtest</title>
   <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
   <style>
     :root {
@@ -16,18 +16,39 @@
       --red: #ef5350;
       --blue: #58a6ff;
       --yellow: #d29922;
+      --purple: #a371f7;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: var(--bg); color: var(--text); padding: 14px; line-height: 1.5; }
-    .container { max-width: 1100px; margin: 0 auto; }
+    .container { max-width: 1120px; margin: 0 auto; }
     h1 { font-size: 1.35rem; margin-bottom: 4px; }
+    h2 { font-size: 1.05rem; margin-bottom: 8px; }
     .sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 14px; }
+
+    /* Live Panel */
+    .live-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px; margin-bottom: 18px;
+    }
+    .live-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+    .live-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1rem; }
+    .pulse {
+      width: 10px; height: 10px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 8px var(--green); display: inline-block;
+    }
+    .live-price { font-size: 1.25rem; font-weight: 800; color: var(--yellow); }
+    .status-bar {
+      background: #0d1117; border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 12px; font-size: 0.85rem; margin-bottom: 10px; color: #c9d1d9;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    }
+    #liveChart { width: 100%; height: 360px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
 
     /* Stats Grid */
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; margin-bottom: 16px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
     .card .label { font-size: 0.75rem; color: var(--muted); }
-    .card .val { font-size: 1.25rem; font-weight: 700; margin-top: 2px; }
+    .card .val { font-size: 1.2rem; font-weight: 700; margin-top: 2px; }
     .pos { color: var(--green); }
     .neg { color: var(--red); }
 
@@ -77,13 +98,34 @@
 </head>
 <body>
   <div class="container">
-    <h1>📊 Gold M15 Backtest 3 Years (BUY Only)</h1>
-    <div class="sub" id="subInfo">กำลังโหลดข้อมูล backtest_3y.json...</div>
+    <h1>📊 Gold M15 Pure Price Action (BUY Only | 0.01 Lot | RR 1:2)</h1>
+    <div class="sub" id="subInfo">กำลังโหลดข้อมูล...</div>
 
+    <!-- LIVE CURRENT CHART SECTION -->
+    <div class="live-box">
+      <div class="live-head">
+        <div class="live-title"><span class="pulse"></span> กราฟปัจจุบัน (Live M15) &amp; สถานะ EA แบบเรียลไทม์</div>
+        <div class="live-price" id="livePrice">$-.--</div>
+      </div>
+      <div class="status-bar">
+        <span id="liveStatus">กำลังดึงสถานะ EA ล่าสุด...</span>
+        <span id="liveUpdated" style="color:#8b949e;">-</span>
+      </div>
+      <div id="liveChart"></div>
+      <div class="legend">
+        <span><span class="dot" style="background:#3fb950"></span>DMZ Zone (โซนฐาน)</span>
+        <span><span class="dot" style="background:#58a6ff"></span>Open BUY Entry</span>
+        <span><span class="dot" style="background:#26a69a"></span>TP (RR 1:2)</span>
+        <span><span class="dot" style="background:#ef5350"></span>SL</span>
+      </div>
+    </div>
+
+    <!-- 3-YEAR BACKTEST SUMMARY -->
+    <h2>📈 ผลแบ็กเทสย้อนหลัง 3 ปี (Pure Price Action: DMZ → BOS → Fast 1-Bar / M5 CHoCH + M1 Reject)</h2>
     <div class="grid" id="statsGrid"></div>
 
     <div class="toolbar">
-      <h2 style="font-size:1rem;">ประวัติออเดอร์ (กดที่แถวเพื่อดูรูปกราฟ จุดเข้า / SL / TP)</h2>
+      <h2 style="margin:0;">ประวัติออเดอร์ (กดที่แถวเพื่อดูกราฟจุดเข้า / SL / TP)</h2>
       <div class="btns">
         <button class="btn active" onclick="setFilter('ALL', this)">ALL</button>
         <button class="btn" onclick="setFilter('WIN', this)">WIN (TP)</button>
@@ -98,12 +140,12 @@
             <th>#</th>
             <th>เวลาเข้า (TH)</th>
             <th>ผลลัพธ์</th>
-            <th>โซน</th>
+            <th>รูปแบบเข้า</th>
             <th>Entry</th>
             <th>SL</th>
             <th>TP</th>
             <th>Exit</th>
-            <th>RSI</th>
+            <th>Risk</th>
             <th>กำไร/ขาดทุน</th>
           </tr>
         </thead>
@@ -112,7 +154,7 @@
     </div>
   </div>
 
-  <!-- Chart Modal -->
+  <!-- Trade Detail Chart Modal -->
   <div class="modal-backdrop" id="chartModal" onclick="if(event.target===this) closeModal()">
     <div class="modal">
       <div class="modal-head">
@@ -123,17 +165,19 @@
       <div id="tradeChart"></div>
       <div class="legend">
         <span><span class="dot" style="background:#58a6ff"></span>Entry (จุดเข้า BUY)</span>
-        <span><span class="dot" style="background:#26a69a"></span>TP (เป้าทำกำไร RR 1:2)</span>
-        <span><span class="dot" style="background:#ef5350"></span>SL (ตัดขาดทุนใต้สวิง)</span>
-        <span><span class="dot" style="background:#d29922"></span>LQ / FVG / DMZ</span>
+        <span><span class="dot" style="background:#26a69a"></span>TP (RR 1:2)</span>
+        <span><span class="dot" style="background:#ef5350"></span>SL</span>
+        <span><span class="dot" style="background:#3fb950"></span>DMZ Top / Bottom</span>
       </div>
     </div>
   </div>
 
   <script>
-    let rawData = null;
+    let backtestData = null;
+    let liveData = null;
     let currentFilter = 'ALL';
-    let chartInstance = null;
+    let liveChartInstance = null;
+    let modalChartInstance = null;
 
     function fmtTime(sec) {
       if (!sec) return '-';
@@ -150,26 +194,108 @@
       return (typeof n === 'number' && !isNaN(n)) ? n.toFixed(dec) : '-';
     }
 
+    async function fetchLiveBinanceM15() {
+      try {
+        const res = await fetch('https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=15m&limit=160');
+        if (!res.ok) return null;
+        const rows = await res.json();
+        return rows.map(r => [Math.floor(r[0] / 1000), parseFloat(r[1]), parseFloat(r[2]), parseFloat(r[3]), parseFloat(r[4])]);
+      } catch {
+        return null;
+      }
+    }
+
+    async function loadLiveSection() {
+      try {
+        const res = await fetch('data.json?t=' + Date.now());
+        if (res.ok) liveData = await res.json();
+      } catch {}
+
+      const freshCandles = await fetchLiveBinanceM15();
+      const candles = freshCandles || (liveData && liveData.recentCandles) || (backtestData && backtestData.candles ? backtestData.candles.slice(-160) : []);
+
+      if (candles.length) {
+        const lastClose = candles[candles.length - 1][4];
+        document.getElementById('livePrice').textContent = `$${fmtNum(lastClose)}`;
+      }
+      if (liveData) {
+        document.getElementById('liveStatus').textContent = `🤖 สถานะ EA: ${liveData.statusText || 'ทำงานปกติ'}`;
+        document.getElementById('liveUpdated').textContent = `อัปเดตบอท: ${fmtTime(liveData.updatedAt)}`;
+      } else {
+        document.getElementById('liveStatus').textContent = '🤖 แสดงกราฟสด M15 (รอบอทอัปเดต data.json รอบแรก)';
+      }
+
+      renderLiveChart(candles);
+    }
+
+    function renderLiveChart(candles) {
+      const container = document.getElementById('liveChart');
+      if (!candles || !candles.length) return;
+
+      container.innerHTML = '';
+      if (liveChartInstance) { liveChartInstance.remove(); liveChartInstance = null; }
+
+      liveChartInstance = LightweightCharts.createChart(container, {
+        width: container.clientWidth,
+        height: 360,
+        layout: { background: { color: '#0d1117' }, textColor: '#c9d1d9' },
+        grid: { vertLines: { color: '#1f242c' }, horzLines: { color: '#1f242c' } },
+        timeScale: { timeVisible: true, secondsVisible: false, borderColor: '#30363d' },
+        rightPriceScale: { borderColor: '#30363d' }
+      });
+
+      const series = liveChartInstance.addCandlestickSeries({
+        upColor: '#26a69a', downColor: '#ef5350',
+        borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
+      });
+
+      series.setData(candles.map(c => ({
+        time: c[0] + 7 * 3600, open: c[1], high: c[2], low: c[3], close: c[4]
+      })));
+
+      // ตีเส้น DMZ / Active Setup / Open Trade ปัจจุบันจาก liveData
+      if (liveData) {
+        const setup = liveData.activeSetup;
+        const dmz = setup ? { top: setup.dmzTop, bottom: setup.dmzBottom } : liveData.candidateDmz;
+        if (dmz) {
+          series.createPriceLine({ price: dmz.top, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ TOP' });
+          series.createPriceLine({ price: dmz.bottom, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ BOT' });
+        }
+        if (liveData.openTrade) {
+          const ot = liveData.openTrade;
+          series.createPriceLine({ price: ot.entry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, title: 'LIVE BUY' });
+          series.createPriceLine({ price: ot.tp, color: '#26a69a', lineWidth: 2, lineStyle: 2, title: 'TP (RR 1:2)' });
+          series.createPriceLine({ price: ot.sl, color: '#ef5350', lineWidth: 2, lineStyle: 2, title: 'SL' });
+        }
+      }
+
+      liveChartInstance.timeScale().fitContent();
+    }
+
     async function init() {
       try {
         const res = await fetch('backtest_3y.json?t=' + Date.now());
         if (!res.ok) throw new Error('ไม่พบไฟล์ backtest_3y.json');
-        rawData = await res.json();
+        backtestData = await res.json();
         renderHeaderAndStats();
         renderTrades();
       } catch (err) {
-        document.getElementById('subInfo').textContent = 'โหลดข้อมูลไม่สำเร็จ: ' + err.message;
+        document.getElementById('subInfo').textContent = 'โหลดผลแบ็กเทสไม่สำเร็จ: ' + err.message;
       }
+
+      await loadLiveSection();
+      // รีเฟรชกราฟปัจจุบันอัตโนมัติทุก 60 วินาที
+      setInterval(loadLiveSection, 60000);
     }
 
     function renderHeaderAndStats() {
-      const s = rawData.stats;
-      const c = rawData.config || {};
+      const s = backtestData.stats;
+      const c = backtestData.config || {};
       document.getElementById('subInfo').textContent =
-        `${c.symbol || 'PAXGUSDT'} (${c.interval || '15m'}) | Lot ${c.lot || 0.01} | Spread $${c.spread || 0.4} | อัปเดตล่าสุด: ${fmtTime(rawData.updatedAt)}`;
+        `${c.symbol || 'PAXGUSDT'} (${c.interval || '15m'}) | ไม่มีอินดิเคเตอร์ (Pure Price Action) | Lot ${c.lot || 0.01} | อัปเดตแบ็กเทส: ${fmtTime(backtestData.updatedAt)}`;
 
       const items = [
-        { label: 'พอร์ตปัจจุบัน', val: `$${fmtNum(rawData.balance)}`, cls: rawData.balance >= 1000 ? 'pos' : 'neg' },
+        { label: 'พอร์ตปัจจุบัน (3 ปี)', val: `$${fmtNum(backtestData.balance)}`, cls: backtestData.balance >= 1000 ? 'pos' : 'neg' },
         { label: 'กำไรสุทธิ (3 ปี)', val: `${s.netProfit >= 0 ? '+' : ''}$${fmtNum(s.netProfit)}`, cls: s.netProfit >= 0 ? 'pos' : 'neg' },
         { label: 'Win Rate', val: `${fmtNum(s.winRate, 1)}%`, cls: s.winRate >= 35 ? 'pos' : 'neg' },
         { label: 'จำนวนไม้ทั้งหมด', val: `${s.totalTrades} (${s.wins}W / ${s.losses}L)`, cls: '' },
@@ -194,7 +320,7 @@
 
     function renderTrades() {
       const tbody = document.getElementById('tradeBody');
-      const list = (rawData.trades || []).filter(t => currentFilter === 'ALL' || t.result === currentFilter);
+      const list = (backtestData.trades || []).filter(t => currentFilter === 'ALL' || t.result === currentFilter);
 
       if (!list.length) {
         tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#8b949e;padding:24px;">ไม่มีรายการเทรดในเงื่อนไขนี้</td></tr>';
@@ -209,12 +335,12 @@
             <td>${list.length - idx}</td>
             <td>${fmtTime(t.entryTime)}</td>
             <td><span class="badge ${isWin ? 'win' : 'loss'}">${t.exitReason || t.result}</span></td>
-            <td><span class="badge zone">${t.bestZone || '-'}</span></td>
+            <td><span class="badge zone">${t.bestZone || t.entryType || 'DMZ'}</span></td>
             <td>${fmtNum(t.entry)}</td>
             <td class="neg">${fmtNum(t.sl)}</td>
             <td class="pos">${fmtNum(t.tp)}</td>
             <td>${fmtNum(t.exit)}</td>
-            <td>${t.rsi ?? '-'}</td>
+            <td>$${fmtNum(t.riskPoints)}</td>
             <td class="${isWin ? 'pos' : 'neg'}" style="font-weight:700;">${pnlStr}</td>
           </tr>
         `;
@@ -225,26 +351,27 @@
 
     function openTradeChart(filteredIdx) {
       const t = window._filteredTrades[filteredIdx];
-      if (!t || !rawData.candles) return;
+      if (!t || !backtestData.candles) return;
 
       const isWin = t.result === 'WIN';
       document.getElementById('modalTitle').innerHTML =
-        `ออเดอร์ BUY — <span class="${isWin ? 'pos' : 'neg'}">${t.exitReason} (${t.pnl >= 0 ? '+' : ''}$${fmtNum(t.pnl)})</span>`;
+        `ออเดอร์ BUY (${t.bestZone || 'DMZ'}) — <span class="${isWin ? 'pos' : 'neg'}">${t.exitReason} (${t.pnl >= 0 ? '+' : ''}$${fmtNum(t.pnl)})</span>`;
 
       document.getElementById('modalMeta').innerHTML = `
         <div class="meta-chip">เข้า: <b>${fmtTime(t.entryTime)}</b> @ <b>${fmtNum(t.entry)}</b></div>
         <div class="meta-chip">ออก: <b>${fmtTime(t.exitTime)}</b> @ <b>${fmtNum(t.exit)}</b></div>
         <div class="meta-chip">SL: <b class="neg">${fmtNum(t.sl)}</b> | TP: <b class="pos">${fmtNum(t.tp)}</b></div>
-        <div class="meta-chip">โซน: <b>${t.bestZone || '-'}</b> (Score: ${t.zoneScore ?? '-'}, VP: ${t.vpStrength ?? '-'})</div>
-        <div class="meta-chip">RSI: <b>${t.rsi ?? '-'}</b> | Risk: <b>$${fmtNum(t.riskPoints)}</b> (RR 1:${t.rr || 2})</div>
+        <div class="meta-chip">Risk: <b>$${fmtNum(t.riskPoints)}</b> (RR 1:${t.rr || 2})</div>
       `;
 
       document.getElementById('chartModal').classList.add('open');
 
-      // หาแท่งเทียนรอบๆ จุดเข้า-จุดออก (ก่อนเข้า 45 แท่ง ถึงหลังออก 25 แท่ง)
-      const candles = rawData.candles;
-      let startIdx = candles.findIndex(c => c[0] >= t.entryTime);
-      let endIdx = candles.findIndex(c => c[0] >= t.exitTime);
+      const candles = backtestData.candles;
+      const entryBucket = Math.floor(t.entryTime / 900) * 900;
+      const exitBucket = Math.floor(t.exitTime / 900) * 900;
+
+      let startIdx = candles.findIndex(c => c[0] >= entryBucket);
+      let endIdx = candles.findIndex(c => c[0] >= exitBucket);
       if (startIdx < 0) startIdx = 0;
       if (endIdx < 0) endIdx = startIdx;
 
@@ -255,19 +382,16 @@
       for (let i = sliceStart; i <= sliceEnd; i++) {
         const c = candles[i];
         chartData.push({
-          time: c[0] + 7 * 3600, // แสดงเวลาไทย (UTC+7)
+          time: c[0] + 7 * 3600,
           open: c[1], high: c[2], low: c[3], close: c[4]
         });
       }
 
       const container = document.getElementById('tradeChart');
       container.innerHTML = '';
-      if (chartInstance) {
-        chartInstance.remove();
-        chartInstance = null;
-      }
+      if (modalChartInstance) { modalChartInstance.remove(); modalChartInstance = null; }
 
-      chartInstance = LightweightCharts.createChart(container, {
+      modalChartInstance = LightweightCharts.createChart(container, {
         width: container.clientWidth,
         height: 420,
         layout: { background: { color: '#0d1117' }, textColor: '#c9d1d9' },
@@ -276,23 +400,22 @@
         rightPriceScale: { borderColor: '#30363d' }
       });
 
-      const candleSeries = chartInstance.addCandlestickSeries({
+      const candleSeries = modalChartInstance.addCandlestickSeries({
         upColor: '#26a69a', downColor: '#ef5350',
         borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
       });
       candleSeries.setData(chartData);
 
-      // ปักหมุดจุดเข้า (BUY) และจุดออก (TP / SL)
       const markers = [
         {
-          time: t.entryTime + 7 * 3600,
+          time: entryBucket + 7 * 3600,
           position: 'belowBar',
           color: '#58a6ff',
           shape: 'arrowUp',
           text: `BUY @ ${fmtNum(t.entry)}`
         },
         {
-          time: t.exitTime + 7 * 3600,
+          time: exitBucket + 7 * 3600,
           position: isWin ? 'aboveBar' : 'belowBar',
           color: isWin ? '#26a69a' : '#ef5350',
           shape: isWin ? 'arrowDown' : 'circle',
@@ -302,17 +425,14 @@
 
       candleSeries.setMarkers(markers);
 
-      // เส้นราคา Entry / TP / SL
       candleSeries.createPriceLine({ price: t.entry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, title: 'ENTRY' });
       candleSeries.createPriceLine({ price: t.tp, color: '#26a69a', lineWidth: 2, lineStyle: 2, title: 'TP (RR 1:2)' });
       candleSeries.createPriceLine({ price: t.sl, color: '#ef5350', lineWidth: 2, lineStyle: 2, title: 'SL' });
 
-      // เส้นโซนอ้างอิง LQ / FVG / DMZ (ถ้ามี)
-      if (t.lqLevel) candleSeries.createPriceLine({ price: t.lqLevel, color: '#d29922', lineWidth: 1, lineStyle: 3, title: 'LQ' });
-      if (t.fvgTop) candleSeries.createPriceLine({ price: t.fvgTop, color: '#a371f7', lineWidth: 1, lineStyle: 3, title: 'FVG' });
-      if (t.demandLow) candleSeries.createPriceLine({ price: t.demandLow, color: '#3fb950', lineWidth: 1, lineStyle: 3, title: 'DMZ' });
+      if (t.dmzTop) candleSeries.createPriceLine({ price: t.dmzTop, color: '#3fb950', lineWidth: 1, lineStyle: 3, title: 'DMZ TOP' });
+      if (t.dmzBottom) candleSeries.createPriceLine({ price: t.dmzBottom, color: '#3fb950', lineWidth: 1, lineStyle: 3, title: 'DMZ BOT' });
 
-      chartInstance.timeScale().fitContent();
+      modalChartInstance.timeScale().fitContent();
     }
 
     function closeModal() {
@@ -320,10 +440,8 @@
     }
 
     window.addEventListener('resize', () => {
-      if (chartInstance) {
-        const container = document.getElementById('tradeChart');
-        chartInstance.applyOptions({ width: container.clientWidth });
-      }
+      if (liveChartInstance) liveChartInstance.applyOptions({ width: document.getElementById('liveChart').clientWidth });
+      if (modalChartInstance) modalChartInstance.applyOptions({ width: document.getElementById('tradeChart').clientWidth });
     });
 
     init();

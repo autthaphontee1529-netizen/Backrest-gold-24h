@@ -1,43 +1,28 @@
 const fs = require('fs');
 
-// ================= CONFIG (BUY ONLY - TRAINED V1: DEEP FIB 0.786 + HL + GREEN CONFIRM + RSI SLOPE UP) =================
+// ================= CONFIG (PURE PRICE ACTION - BUY ONLY, NO INDICATORS) =================
 const SYMBOL = 'PAXGUSDT';
-const INTERVAL = '15m';
+const LTF_INTERVAL = '5m';       // ดึงแท่ง M5 ย้อนหลัง 3 ปี แล้วรวมเป็น M15 เป๊ะๆ
 const YEARS = 3;                 // แบ็กเทสย้อนหลัง 3 ปี
 const SPREAD = 0.40;             // ค่า Spread จำลอง ($0.40 = 40 จุด)
-const SL_SWING_BUFFER = 0.20;    // เผื่อระยะใต้สวิงล่าสุด ($0.20 = 20 จุด)
-const MIN_RISK_POINTS = 0.50;    // ระยะความเสี่ยงขั้นต่ำ ($0.50 = 50 จุด)
-const MAX_RISK_POINTS = 10.00;   // ลิมิต SL สูงสุดไม่เกิน $10.00 (1,000 จุด ที่ Lot 0.01 = ขาดทุนไม่เกิน $10.00/ไม้)
-const RR_RATIO = 2.0;            // TP อัตราส่วน Risk:Reward 1 : 2
-const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01 ($1.00 ขยับ = $1.00 กำไร/ขาดทุน)
+const SL_BUFFER = 0.20;          // เผื่อระยะใต้ DMZ / ใต้สวิง ($0.20 = 20 จุด)
+const MIN_RISK_POINTS = 0.50;    // ระยะ SL ขั้นต่ำ ($0.50 = 50 จุด)
+const MAX_RISK_POINTS = 10.00;   // เพดาน SL สูงสุดไม่เกิน $10.00 ที่ Lot 0.01
+const RR_RATIO = 2.0;            // เป้าทำกำไร RR 1 : 2
+const LOT_SIZE = 0.01;           // ออกลอตคงที่ 0.01
 const INITIAL_BALANCE = 1000;    // พอร์ตเริ่มต้น ($)
-const SWING_LOOKBACK = 3;        // ระยะหา Swing High / Low
-const MAX_SETUP_BARS = 80;       // อายุของ Setup หลังเกิด Bullish BOS (แท่ง M15)
 
-// ต้นทาง D1 -> H4 -> H1 (ฝั่ง BUY)
-const D1_MIN_BODY_RATIO = 0.80;  // Day จบเขียวเนื้อเต็ม >= 80%
-const D1_SIGNAL_VALID_HOURS = 48;
-const H4_MIN_BODY_RATIO = 0.80;  // H4 จบเขียวเนื้อเต็ม >= 80%
-const H4_SIGNAL_VALID_HOURS = 24;
-const H1_MIN_BODY_RATIO = 0.80;  // H1 เขียวจบเต็มเนื้อ >= 80% หรือ เขียวกินแดงเต็มเนื้อ
-const H1_SIGNAL_VALID_HOURS = 12;
+// กฎหา DMZ ที่แข็งแกร่ง (M15): โดจิ + แท่งเขียวพุ่งเต็มเนื้อแรงๆ
+const DOJI_MAX_BODY_RATIO = 0.30;      // โดจิ: เนื้อเทียน <= 30% ของทั้งแท่ง
+const IMPULSE_MIN_BODY_RATIO = 0.70;   // แท่งพุ่งเต็มเนื้อ: เนื้อเขียว >= 70% ของทั้งแท่ง
+const IMPULSE_MIN_RANGE_MULT = 1.4;    // ความยาวแท่งพุ่ง >= 1.4 เท่าของค่าเฉลี่ย 10 แท่งก่อนหน้า
 
-// โซนเข้าลึก Deep Discount (Fib 0.786 - 1.0) + โดจิซ้ำ + ยกโลว์ + แท่งเขียวคอนเฟิร์ม
-const FIB_DEEP_LEVEL = 0.786;    // ต้องย่อลึกเกิน Fib 0.786 ลงมาหาฐาน DMZ
-const DOJI_MAX_BODY_RATIO = 0.25;// โดจิ: เนื้อเทียน <= 25% ของความยาวแท่ง
-const MIN_DOJI_REPEATS = 2;      // ต้องเกิดโดจิซ้ำอย่างต่ำ 2 แท่งในโซน
-const MIN_ZONE_SCORE = 55;       // คะแนนขั้นต่ำของจุด (LQ / FVG / DMZ)
-
-// RSI(14): เอาเฉพาะเส้นเฉียงขึ้นเท่านั้น (ตัดทรง W ออกทั้งหมด)
-const RSI_PERIOD = 14;
-const RSI_MAX_ENTRY = 55;        // ไม่เข้าตอน RSI สูงเกินไป
-const RSI_MIN_SLOPE = 1.2;       // ต้องหักหัวเฉียงขึ้นชัดเจน (r0 - r1 >= 1.2)
-
-// Volume Profile
-const VP_LOOKBACK_BARS = 240;    // หน้าต่างแท่ง M15 (~2.5 วัน)
-const VP_BINS = 40;
-const VP_MIN_STRENGTH = 0.45;    // ความหนาแน่นวอลุ่มขั้นต่ำ (เทียบ POC = 1.0)
-// ======================================================================================================================
+// กฎโครงสร้าง BOS / CHoCH
+const M15_SWING_LB = 3;          // ระยะหา Swing High/Low บน M15
+const M5_SWING_LB = 2;           // ระยะหา Swing High/Low บน M5 (เช็ก CHoCH)
+const MAX_SETUP_M15_BARS = 80;   // อายุของ Setup หลังเกิด BOS (แท่ง M15)
+const REJ_MIN_LOWER_WICK = 0.35; // ไส้ล่างรีเจค >= 35% ของความยาวแท่ง
+// ========================================================================================
 
 const ENDPOINTS = [
   'https://api.binance.com/api/v3/klines',
@@ -46,11 +31,11 @@ const ENDPOINTS = [
   'https://api2.binance.com/api/v3/klines'
 ];
 
-async function fetchKlinesChunk(startTime, endTime) {
+async function fetchKlinesChunk(interval, startTime, endTime) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const base = ENDPOINTS[attempt % ENDPOINTS.length];
-    const url = `${base}?symbol=${SYMBOL}&interval=${INTERVAL}&startTime=${startTime}&endTime=${endTime}&limit=1000`;
+    const url = `${base}?symbol=${SYMBOL}&interval=${interval}&startTime=${startTime}&endTime=${endTime}&limit=1000`;
     try {
       const res = await fetch(url, {
         headers: {
@@ -79,24 +64,24 @@ async function fetchKlinesChunk(startTime, endTime) {
   throw lastErr;
 }
 
-async function fetchHistoricalCandles(years) {
+async function fetchHistoricalM5(years) {
   const nowMs = Date.now();
   const startMs = nowMs - years * 365 * 24 * 60 * 60 * 1000;
   let currentStart = startMs;
   const allCandles = [];
   let reqCount = 0;
 
-  console.log(`กำลังดึงข้อมูล ${SYMBOL} (${INTERVAL}) ย้อนหลัง ${years} ปี...`);
+  console.log(`กำลังดึงข้อมูล ${SYMBOL} (${LTF_INTERVAL}) ย้อนหลัง ${years} ปี...`);
   while (currentStart < nowMs) {
-    const chunk = await fetchKlinesChunk(currentStart, nowMs);
+    const chunk = await fetchKlinesChunk(LTF_INTERVAL, currentStart, nowMs);
     reqCount++;
     if (!chunk.length) break;
     allCandles.push(...chunk);
     const lastTimeMs = chunk[chunk.length - 1].time * 1000;
     if (lastTimeMs <= currentStart) break;
-    currentStart = lastTimeMs + 15 * 60 * 1000;
-    if (reqCount % 15 === 0) {
-      console.log(`ดึงไปแล้ว ${allCandles.length} แท่ง...`);
+    currentStart = lastTimeMs + 5 * 60 * 1000;
+    if (reqCount % 20 === 0) {
+      console.log(`ดึงไปแล้ว ${allCandles.length} แท่ง M5 (${reqCount} รอบ)...`);
       await new Promise(r => setTimeout(r, 120));
     }
   }
@@ -104,415 +89,322 @@ async function fetchHistoricalCandles(years) {
   const map = new Map();
   for (const c of allCandles) map.set(c.time, c);
   const sorted = Array.from(map.values()).sort((a, b) => a.time - b.time);
-  console.log(`ดึงข้อมูลสำเร็จทั้งหมด ${sorted.length} แท่ง`);
+  console.log(`ดึงข้อมูล M5 สำเร็จทั้งหมด ${sorted.length} แท่ง`);
   return sorted;
 }
 
-function aggregateCandles(m15Candles, periodSec) {
+function aggregateM15FromM5(m5Candles) {
   const map = new Map();
-  for (const c of m15Candles) {
-    const bucketTime = Math.floor(c.time / periodSec) * periodSec;
-    if (!map.has(bucketTime)) {
-      map.set(bucketTime, { time: bucketTime, open: c.open, high: c.high, low: c.low, close: c.close });
+  const periodSec = 15 * 60;
+  for (let idx = 0; idx < m5Candles.length; idx++) {
+    const c = m5Candles[idx];
+    const bucket = Math.floor(c.time / periodSec) * periodSec;
+    if (!map.has(bucket)) {
+      map.set(bucket, {
+        time: bucket,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        m5StartIdx: idx,
+        m5EndIdx: idx
+      });
     } else {
-      const bar = map.get(bucketTime);
+      const bar = map.get(bucket);
       if (c.high > bar.high) bar.high = c.high;
       if (c.low < bar.low) bar.low = c.low;
       bar.close = c.close;
+      bar.m5EndIdx = idx;
     }
   }
   return Array.from(map.values()).sort((a, b) => a.time - b.time);
 }
 
-function computeBullishBodyCloseTimes(candles, periodSec, minBodyRatio) {
-  const times = [];
-  for (let i = 0; i < candles.length; i++) {
-    const b = candles[i];
-    const range = b.high - b.low;
-    if (range <= 0) continue;
-    const isGreen = b.close > b.open;
-    const bodyRatio = (b.close - b.open) / range;
-    if (isGreen && bodyRatio >= minBodyRatio) {
-      times.push(b.time + periodSec);
-    }
-  }
-  return times;
-}
-
-function hasRecentSignal(times, currentTimeSec, validHours) {
-  const maxAge = validHours * 3600;
-  for (let i = times.length - 1; i >= 0; i--) {
-    const t = times[i];
-    if (t <= currentTimeSec) return (currentTimeSec - t) <= maxAge;
-  }
-  return false;
-}
-
-function computeH1TriggerTimes(h1Candles, d1Times, h4Times) {
-  const triggers = [];
-  for (let i = 1; i < h1Candles.length; i++) {
-    const prev = h1Candles[i - 1];
-    const curr = h1Candles[i];
-    const h1CloseTime = curr.time + 3600;
-
-    const currGreen = curr.close > curr.open;
-    if (!currGreen) continue;
-
-    const prevRed = prev.close < prev.open;
-    const fullBullishEngulf = prevRed && (curr.open <= prev.close) && (curr.close >= prev.open);
-
-    const range = curr.high - curr.low;
-    const bodyRatio = range > 0 ? (curr.close - curr.open) / range : 0;
-    const greenFullBody = bodyRatio >= H1_MIN_BODY_RATIO;
-
-    if (
-      (fullBullishEngulf || greenFullBody) &&
-      hasRecentSignal(d1Times, h1CloseTime, D1_SIGNAL_VALID_HOURS) &&
-      hasRecentSignal(h4Times, h1CloseTime, H4_SIGNAL_VALID_HOURS)
-    ) {
-      triggers.push(h1CloseTime);
-    }
-  }
-  return triggers;
-}
-
-function calculateRSIArray(candles, period = 14) {
-  const rsi = new Array(candles.length).fill(null);
-  if (candles.length <= period) return rsi;
-
-  let gainSum = 0;
-  let lossSum = 0;
-  for (let i = 1; i <= period; i++) {
-    const diff = candles[i].close - candles[i - 1].close;
-    if (diff >= 0) gainSum += diff;
-    else lossSum += Math.abs(diff);
-  }
-
-  let avgGain = gainSum / period;
-  let avgLoss = lossSum / period;
-  rsi[period] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
-
-  for (let i = period + 1; i < candles.length; i++) {
-    const diff = candles[i].close - candles[i - 1].close;
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? Math.abs(diff) : 0;
-    avgGain = ((avgGain * (period - 1)) + gain) / period;
-    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
-    rsi[i] = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
-  }
-  return rsi;
-}
-
-// RSI เฉียงขึ้นเท่านั้น (ตัดทรง W ออกทั้งหมด)
-function passRsiSlopeUpOnly(rsiArr, idx) {
-  if (idx < 2) return false;
-  const r0 = rsiArr[idx];
-  const r1 = rsiArr[idx - 1];
-  if (r0 === null || r1 === null) return false;
-
-  const slope = r0 - r1;
-  // ต้องเฉียงขึ้นชัดเจน (ห้ามเฉียงลงหรือแบนราบ) และไม่สูงเกินเพดาน
-  return slope >= RSI_MIN_SLOPE && r0 <= RSI_MAX_ENTRY;
-}
-
-function getVolumeProfileStrength(candles, endIdx, targetPrice) {
-  const startIdx = Math.max(0, endIdx - VP_LOOKBACK_BARS);
-  let minP = Infinity;
-  let maxP = -Infinity;
-  for (let i = startIdx; i <= endIdx; i++) {
-    if (candles[i].low < minP) minP = candles[i].low;
-    if (candles[i].high > maxP) maxP = candles[i].high;
-  }
-  const span = maxP - minP;
-  if (span <= 0) return 0.5;
-
-  const bins = new Array(VP_BINS).fill(0);
-  const binSize = span / VP_BINS;
-
-  for (let i = startIdx; i <= endIdx; i++) {
-    const c = candles[i];
-    const barRange = Math.max(c.high - c.low, 0.01);
-    const bStart = Math.max(0, Math.min(VP_BINS - 1, Math.floor((c.low - minP) / binSize)));
-    const bEnd = Math.max(0, Math.min(VP_BINS - 1, Math.floor((c.high - minP) / binSize)));
-    const count = Math.max(1, bEnd - bStart + 1);
-    for (let b = bStart; b <= bEnd; b++) bins[b] += barRange / count;
-  }
-
-  let maxBin = 0;
-  for (const v of bins) if (v > maxBin) maxBin = v;
-  if (maxBin <= 0) return 0.5;
-
-  const targetBin = Math.max(0, Math.min(VP_BINS - 1, Math.floor((targetPrice - minP) / binSize)));
-  return bins[targetBin] / maxBin;
-}
-
-function isDojiCandle(c) {
+function isDoji(c) {
   const range = c.high - c.low;
   if (range <= 0) return false;
   return (Math.abs(c.close - c.open) / range) <= DOJI_MAX_BODY_RATIO;
 }
 
-// แท่งเขียวคอนเฟิร์มแรงซื้อ (ไม่ใช่โดจิ และปิดเขียวชัดเจนเหนือฐาน)
-function isGreenConfirmCandle(c, demandLow) {
-  if (c.close <= demandLow) return false;
-  if (c.close <= c.open) return false;
+function isStrongGreenImpulse(candles, idx) {
+  if (idx < 10) return false;
+  const c = candles[idx];
+  const range = c.high - c.low;
+  if (range <= 0 || c.close <= c.open) return false;
+  const bodyRatio = (c.close - c.open) / range;
+  if (bodyRatio < IMPULSE_MIN_BODY_RATIO) return false;
+
+  let sumRange = 0;
+  for (let k = idx - 10; k < idx; k++) {
+    sumRange += (candles[k].high - candles[k].low);
+  }
+  const avgRange = sumRange / 10;
+  return avgRange > 0 && range >= avgRange * IMPULSE_MIN_RANGE_MULT;
+}
+
+function hasLowerWickReject(c) {
   const range = c.high - c.low;
   if (range <= 0) return false;
-  const bodyRatio = (c.close - c.open) / range;
-  return bodyRatio >= 0.35;
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  return (lowerWick / range) >= REJ_MIN_LOWER_WICK;
 }
 
 function isSwingHigh(candles, idx, lb) {
+  if (idx < lb || idx + lb >= candles.length) return false;
   const h = candles[idx].high;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i === idx) continue;
-    if (candles[i].high >= h) return false;
+    if (i !== idx && candles[i].high >= h) return false;
   }
   return true;
 }
 
 function isSwingLow(candles, idx, lb) {
+  if (idx < lb || idx + lb >= candles.length) return false;
   const l = candles[idx].low;
   for (let i = idx - lb; i <= idx + lb; i++) {
-    if (i === idx) continue;
-    if (candles[i].low <= l) return false;
+    if (i !== idx && candles[i].low <= l) return false;
   }
   return true;
 }
 
-function scoreCandidateZones(candles, idx, setup) {
-  const candidates = [
-    { name: 'LQ', price: setup.lqLevel, swept: setup.sweptLq, baseScore: 30 },
-    { name: 'FVG', price: setup.fvgTop, swept: setup.sweptLq, baseScore: 35 },
-    { name: 'DMZ', price: setup.demandLow, swept: setup.sweptLq, baseScore: 35 }
-  ];
-
-  return candidates.map(z => {
-    const vpStrength = getVolumeProfileStrength(candles, idx, z.price);
-    const vpScore = Math.round(vpStrength * 40);
-    const dojiScore = Math.min(35, setup.dojiRepeats * 15);
-    const sweepBonus = z.swept ? 15 : 0;
-    const totalScore = Math.min(100, z.baseScore + vpScore + dojiScore + sweepBonus);
-    return { ...z, vpStrength, totalScore };
-  }).sort((a, b) => b.totalScore - a.totalScore);
+function buildSlTp(entry, rawSlLevel) {
+  let sl = rawSlLevel - SL_BUFFER;
+  if (sl >= entry - MIN_RISK_POINTS) sl = entry - MIN_RISK_POINTS;
+  if (entry - sl > MAX_RISK_POINTS) sl = entry - MAX_RISK_POINTS;
+  const riskPoints = entry - sl;
+  const tp = entry + (riskPoints * RR_RATIO);
+  return { sl, tp, riskPoints };
 }
 
-function runBacktest(candles) {
-  const rsiArr = calculateRSIArray(candles, RSI_PERIOD);
-  const d1Candles = aggregateCandles(candles, 24 * 3600);
-  const h4Candles = aggregateCandles(candles, 4 * 3600);
-  const h1Candles = aggregateCandles(candles, 3600);
-
-  const d1Times = computeBullishBodyCloseTimes(d1Candles, 24 * 3600, D1_MIN_BODY_RATIO);
-  const h4Times = computeBullishBodyCloseTimes(h4Candles, 4 * 3600, H4_MIN_BODY_RATIO);
-  const h1Triggers = computeH1TriggerTimes(h1Candles, d1Times, h4Times);
-
-  console.log(`สัญญาณ Day จบเขียว >=80%: ${d1Times.length} | H4 จบเขียว >=80%: ${h4Times.length} | H1 ผ่านเงื่อนไข: ${h1Triggers.length}`);
-
+function runBacktest(m5Candles, m15Candles) {
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
   let maxDrawdownPct = 0;
 
   const trades = [];
-  const equityCurve = [{ time: candles[0].time, value: balance }];
+  const equityCurve = [{ time: m15Candles[0].time, value: balance }];
 
-  let lastSwingHigh = null;
-  let lastSwingLow = null;
-  let latestSwingLowPrice = null;
+  let lastM15SwingHigh = null;
+  let candidateDmz = null;   // โซน DMZ แข็งแกร่งล่าสุด (โดจิ + แท่งพุ่งเต็มเนื้อ)
+  let activeSetup = null;    // Setup ที่ผ่าน BOS แล้ว รอราคากลับลงมาหา DMZ
   let openTrade = null;
-  let pendingSetup = null;
 
-  for (let i = Math.max(SWING_LOOKBACK * 2, RSI_PERIOD + 6, VP_LOOKBACK_BARS); i < candles.length; i++) {
-    const c = candles[i];
+  for (let i = 15; i < m15Candles.length; i++) {
+    const c15 = m15Candles[i];
 
-    const checkIdx = i - SWING_LOOKBACK;
-    if (isSwingHigh(candles, checkIdx, SWING_LOOKBACK)) {
-      lastSwingHigh = { idx: checkIdx, price: candles[checkIdx].high, time: candles[checkIdx].time };
-    }
-    if (isSwingLow(candles, checkIdx, SWING_LOOKBACK)) {
-      lastSwingLow = { idx: checkIdx, price: candles[checkIdx].low, time: candles[checkIdx].time };
-      latestSwingLowPrice = candles[checkIdx].low;
+    // อัปเดต Swing High บน M15
+    const checkIdx = i - M15_SWING_LB;
+    if (isSwingHigh(m15Candles, checkIdx, M15_SWING_LB)) {
+      lastM15SwingHigh = { idx: checkIdx, price: m15Candles[checkIdx].high, time: m15Candles[checkIdx].time };
     }
 
+    // 1. ตรวจจับ DMZ ที่แข็งแกร่งบน M15: แท่งก่อนหน้าเป็นโดจิ (1-2 แท่ง) + แท่งปัจจุบันเป็นแท่งเขียวพุ่งเต็มเนื้อแรงๆ
+    if (isStrongGreenImpulse(m15Candles, i)) {
+      const prev1 = m15Candles[i - 1];
+      const prev2 = m15Candles[i - 2];
+      if (isDoji(prev1) || isDoji(prev2)) {
+        const dojiBar = isDoji(prev1) ? prev1 : prev2;
+        candidateDmz = {
+          idx: i,
+          time: dojiBar.time,
+          top: Math.max(dojiBar.high, c15.open),
+          bottom: Math.min(dojiBar.low, c15.low)
+        };
+      }
+    }
+
+    // 2. ถ้ามีออเดอร์เปิดอยู่ ตรวจ TP / SL ด้วยแท่ง M5 ภายในแท่ง M15 นี้เพื่อความแม่นยำ
     if (openTrade) {
-      let exitPrice = null;
-      let exitReason = null;
+      let closed = false;
+      for (let m = c15.m5StartIdx; m <= c15.m5EndIdx; m++) {
+        const c5 = m5Candles[m];
+        if (c5.time <= openTrade.entryTime) continue;
 
-      if (c.low <= openTrade.sl) {
-        exitPrice = openTrade.sl;
-        exitReason = 'SL';
-      } else if (c.high >= openTrade.tp) {
-        exitPrice = openTrade.tp;
-        exitReason = 'TP';
-      }
-
-      if (exitReason) {
-        const isWin = exitReason === 'TP';
-        const priceDiff = exitPrice - openTrade.entry;
-        const pnl = priceDiff * (LOT_SIZE * 100);
-        balance += pnl;
-        if (balance > peakBalance) peakBalance = balance;
-        const ddPct = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
-        if (ddPct > maxDrawdownPct) maxDrawdownPct = ddPct;
-
-        trades.push({
-          ...openTrade,
-          exit: exitPrice,
-          exitTime: c.time,
-          exitReason,
-          result: isWin ? 'WIN' : 'LOSS',
-          pnl,
-          priceDiff,
-          balanceAfter: balance
-        });
-        equityCurve.push({ time: c.time, value: balance });
-        openTrade = null;
-      }
-      continue;
-    }
-
-    if (pendingSetup) {
-      // อัปเดตยอดสูงสุดของรอบขาขึ้นถ้ายังไม่ย่อลงมาลึก (เพื่อให้ระดับ Fib 0.786 แม่นตามยอดจริง)
-      if (!pendingSetup.reachedDeepDiscount && c.high > pendingSetup.legHigh) {
-        pendingSetup.legHigh = c.high;
-        pendingSetup.fib786 = pendingSetup.legHigh - FIB_DEEP_LEVEL * (pendingSetup.legHigh - pendingSetup.demandLow);
-      }
-
-      const swingRef = latestSwingLowPrice !== null ? latestSwingLowPrice : pendingSetup.demandLow;
-      if (i - pendingSetup.bosIdx > MAX_SETUP_BARS || c.low < (swingRef - MAX_RISK_POINTS)) {
-        pendingSetup = null;
-      } else {
-        if (c.low < pendingSetup.lqLevel) pendingSetup.sweptLq = true;
-
-        // 1. ต้องย่อลึกเกิน Fib 0.786 ลงมาหาโซน DMZ / FVG / LQ
-        if (c.low <= pendingSetup.fib786) {
-          pendingSetup.reachedDeepDiscount = true;
+        let exitPrice = null;
+        let exitReason = null;
+        if (c5.low <= openTrade.sl) {
+          exitPrice = openTrade.sl;
+          exitReason = 'SL';
+        } else if (c5.high >= openTrade.tp) {
+          exitPrice = openTrade.tp;
+          exitReason = 'TP';
         }
 
-        if (pendingSetup.reachedDeepDiscount) {
-          // เก็บจุดต่ำสุดของการย่อในโซน เพื่อเช็กการ "ยกโลว์" (Higher Low)
-          if (pendingSetup.pullbackLow === null || c.low < pendingSetup.pullbackLow) {
-            pendingSetup.pullbackLow = c.low;
-            pendingSetup.pullbackLowIdx = i;
-          }
+        if (exitReason) {
+          const isWin = exitReason === 'TP';
+          const priceDiff = exitPrice - openTrade.entry;
+          const pnl = priceDiff * (LOT_SIZE * 100);
+          balance += pnl;
+          if (balance > peakBalance) peakBalance = balance;
+          const ddPct = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
+          if (ddPct > maxDrawdownPct) maxDrawdownPct = ddPct;
 
-          // นับโดจิซ้ำๆ ในโซน
-          if (isDojiCandle(c)) {
-            pendingSetup.dojiRepeats += 1;
-          }
+          trades.push({
+            ...openTrade,
+            exit: exitPrice,
+            exitTime: c5.time,
+            exitReason,
+            result: isWin ? 'WIN' : 'LOSS',
+            pnl,
+            priceDiff,
+            balanceAfter: balance
+          });
+          equityCurve.push({ time: c5.time, value: balance });
+          openTrade = null;
+          closed = true;
+          break;
+        }
+      }
+      if (closed || openTrade) continue;
+    }
 
-          // 2. เช็กโครงสร้าง "ยกโลว์" (แท่งปัจจุบันทำ Low สูงกว่าจุดต่ำสุดก่อนหน้าในโซนอย่างน้อย 1 แท่งถัดมา)
-          const hasHigherLow = (pendingSetup.pullbackLow !== null) && (i > pendingSetup.pullbackLowIdx) && (c.low > pendingSetup.pullbackLow);
+    // 3. ถ้ามี Setup ที่เกิด BOS แล้ว รอราคากลับลงมาหา DMZ
+    if (activeSetup) {
+      // หมดอายุหรือราคาปิดหลุดใต้ DMZ ทะลุโครงสร้าง
+      if (i - activeSetup.bosIdx > MAX_SETUP_M15_BARS || c15.close < activeSetup.dmzBottom - SL_BUFFER) {
+        activeSetup = null;
+      } else {
+        // อัปเดตยอดสูงสุดก่อนย่อ เพื่อนับจำนวนแท่งตอนย่อลงมา (เร็วแท่งเดียว vs เทรนด์เรื่อยๆ)
+        if (!activeSetup.touchedDmz && c15.high > activeSetup.peakHigh) {
+          activeSetup.peakHigh = c15.high;
+          activeSetup.peakIdx = i;
+        }
 
-          // 3. แท่งที่เข้าต้องเป็น "แท่งเขียวคอนเฟิร์มแรงซื้อ"
-          const greenConfirm = isGreenConfirmCandle(c, pendingSetup.demandLow);
+        // เช็กว่าราคาลงมาแตะ DMZ แล้วหรือยัง
+        if (!activeSetup.touchedDmz && c15.low <= activeSetup.dmzTop && c15.low >= activeSetup.dmzBottom - SL_BUFFER) {
+          const dropBars = i - activeSetup.peakIdx;
 
-          // 4. ประเมินโซนที่ดีที่สุด (LQ / FVG / DMZ) + Volume Profile
-          const rankedZones = scoreCandidateZones(candles, i, pendingSetup);
-          const bestZone = rankedZones[0];
-          const strongVp = bestZone.vpStrength >= VP_MIN_STRENGTH;
-          const goodScore = bestZone.totalScore >= MIN_ZONE_SCORE;
-
-          // 5. RSI เฉียงขึ้นเท่านั้น
-          const rsiOk = passRsiSlopeUpOnly(rsiArr, i);
-
-          if (
-            pendingSetup.dojiRepeats >= MIN_DOJI_REPEATS &&
-            hasHigherLow &&
-            greenConfirm &&
-            strongVp &&
-            goodScore &&
-            rsiOk
-          ) {
-            const entry = c.close + SPREAD;
-            const rawSwingLow = Math.min(
-              pendingSetup.pullbackLow,
-              latestSwingLowPrice !== null ? latestSwingLowPrice : pendingSetup.demandLow
-            );
-            let sl = rawSwingLow - SL_SWING_BUFFER;
-
-            if (sl >= entry - MIN_RISK_POINTS) {
-              sl = entry - MIN_RISK_POINTS;
-            } else if (entry - sl > MAX_RISK_POINTS) {
-              sl = entry - MAX_RISK_POINTS;
-            }
-
-            const riskPoints = entry - sl;
-            const tp = entry + (riskPoints * RR_RATIO);
-
+          // ข้อ 3: ลงมาเร็วในแท่งเดียว M15 -> เข้า BUY ได้เลย, SL ตั้งใต้ DMZ
+          if (dropBars <= 1 && c15.close >= activeSetup.dmzBottom) {
+            const entry = c15.close + SPREAD;
+            const { sl, tp, riskPoints } = buildSlTp(entry, activeSetup.dmzBottom);
             openTrade = {
               side: 'BUY',
               lot: LOT_SIZE,
               entry,
               sl,
               tp,
-              swingLowRef: rawSwingLow,
               riskPoints: Number(riskPoints.toFixed(2)),
               rr: RR_RATIO,
-              bestZone: bestZone.name,
-              zoneScore: bestZone.totalScore,
-              vpStrength: Number(bestZone.vpStrength.toFixed(2)),
-              dojiRepeats: pendingSetup.dojiRepeats,
-              rsi: Number(rsiArr[i].toFixed(1)),
-              entryTime: c.time,
-              lqLevel: pendingSetup.lqLevel,
-              fvgTop: pendingSetup.fvgTop,
-              demandLow: pendingSetup.demandLow
+              entryType: 'FAST_DROP_1BAR',
+              bestZone: 'DMZ (Fast)',
+              entryTime: c15.time,
+              dmzTop: activeSetup.dmzTop,
+              dmzBottom: activeSetup.dmzBottom,
+              demandLow: activeSetup.dmzBottom
             };
-            pendingSetup = null;
+            activeSetup = null;
             continue;
+          } else {
+            // ข้อ 4: ลงมาเป็นเทรนด์เรื่อยๆ -> บันทึกสวิงที่แตะ DMZ รอบแรก แล้วเข้าโหมดสแกน LTF (M5 CHoCH -> Retest -> HL + Reject + M5 Green)
+            activeSetup.touchedDmz = true;
+            activeSetup.firstTouchLow = c15.low;
+            activeSetup.touchM5Idx = c15.m5StartIdx;
+            activeSetup.chochConfirmed = false;
+            activeSetup.chochLevel = null;
+            activeSetup.retestRejCount = 0;
+            activeSetup.retestLow = null;
+          }
+        }
+
+        // ข้อ 4 (ต่อ): เมื่อลงมาเป็นเทรนด์และแตะ DMZ แล้ว -> สแกนแท่ง M5 ภายในแท่ง M15 ปัจจุบัน
+        if (activeSetup && activeSetup.touchedDmz) {
+          for (let m = c15.m5StartIdx; m <= c15.m5EndIdx; m++) {
+            const c5 = m5Candles[m];
+            // ถ้าหลุดสวิงที่แตะ DMZ รอบแรก -> ยกเลิก Setup
+            if (c5.close < activeSetup.firstTouchLow - SL_BUFFER) {
+              activeSetup = null;
+              break;
+            }
+            // อัปเดตสวิงต่ำสุดตอนแตะ DMZ รอบแรกก่อนเกิด CHoCH
+            if (!activeSetup.chochConfirmed && c5.low < activeSetup.firstTouchLow) {
+              activeSetup.firstTouchLow = c5.low;
+            }
+
+            // หา Swing High ย่อยบน M5 เพื่อเช็ก CHoCH
+            const m5Check = m - M5_SWING_LB;
+            if (!activeSetup.chochConfirmed && m5Check >= activeSetup.touchM5Idx - 6 && isSwingHigh(m5Candles, m5Check, M5_SWING_LB)) {
+              activeSetup.chochLevel = m5Candles[m5Check].high;
+            }
+
+            // ตรวจว่าส่ง CHoCH ขาขึ้นบน M5 ได้แล้วหรือยัง
+            if (!activeSetup.chochConfirmed && activeSetup.chochLevel !== null && c5.close > activeSetup.chochLevel) {
+              activeSetup.chochConfirmed = true;
+              activeSetup.chochHigh = c5.high;
+              continue;
+            }
+
+            // หลังส่ง CHoCH ได้แล้ว -> รอราคาลงมาเทสใกล้ๆ สวิงที่แตะ DMZ รอบแรก
+            if (activeSetup.chochConfirmed) {
+              if (c5.high > activeSetup.chochHigh) activeSetup.chochHigh = c5.high;
+
+              // โซนเทสใกล้ๆ สวิงรอบแรก (ไม่หลุด firstTouchLow และย่อลงมาในระยะ 60% ของคลื่น CHoCH หรือเข้าใกล้ DMZ)
+              const retestZoneTop = Math.max(
+                activeSetup.dmzTop,
+                activeSetup.firstTouchLow + (activeSetup.chochHigh - activeSetup.firstTouchLow) * 0.65
+              );
+
+              if (c5.low <= retestZoneTop && c5.low > activeSetup.firstTouchLow) {
+                // เช็กการรีเจคซ้ำๆ (แทนพฤติกรรม M1 รีเจคซ้ำๆ + ยกโลว์เฉียงขึ้น)
+                if (hasLowerWickReject(c5) || isDoji(c5)) {
+                  activeSetup.retestRejCount += 1;
+                }
+                const isHigherLow = c5.low > activeSetup.firstTouchLow &&
+                  (activeSetup.retestLow === null || c5.low >= activeSetup.retestLow - 0.15);
+                if (activeSetup.retestLow === null || c5.low < activeSetup.retestLow) {
+                  activeSetup.retestLow = c5.low;
+                }
+
+                // M5 ปิดเขียว + ยกโลว์ + เกิดรีเจค -> เข้า BUY ได้เลย, SL ใต้สวิงที่แตะ DMZ รอบแรก
+                const m5CloseGreen = c5.close > c5.open;
+                if (m5CloseGreen && isHigherLow && activeSetup.retestRejCount >= 1) {
+                  const entry = c5.close + SPREAD;
+                  const { sl, tp, riskPoints } = buildSlTp(entry, activeSetup.firstTouchLow);
+                  openTrade = {
+                    side: 'BUY',
+                    lot: LOT_SIZE,
+                    entry,
+                    sl,
+                    tp,
+                    riskPoints: Number(riskPoints.toFixed(2)),
+                    rr: RR_RATIO,
+                    entryType: 'TREND_CHOCH_RETEST',
+                    bestZone: 'DMZ (CHoCH+HL)',
+                    entryTime: c5.time,
+                    dmzTop: activeSetup.dmzTop,
+                    dmzBottom: activeSetup.dmzBottom,
+                    firstTouchLow: activeSetup.firstTouchLow,
+                    demandLow: activeSetup.firstTouchLow
+                  };
+                  activeSetup = null;
+                  break;
+                }
+              }
+            }
           }
         }
       }
     }
 
-    if (!pendingSetup && lastSwingLow && lastSwingHigh && lastSwingLow.idx < i) {
-      if (c.close > lastSwingHigh.price && i > lastSwingHigh.idx && hasRecentSignal(h1Triggers, c.time, H1_SIGNAL_VALID_HOURS)) {
-        const demandLow = lastSwingLow.price;
-        const legHigh = c.high;
-        const fib786 = legHigh - FIB_DEEP_LEVEL * (legHigh - demandLow);
-
-        const fvgs = [];
-        for (let k = Math.max(lastSwingLow.idx + 2, 2); k <= i; k++) {
-          if (candles[k - 2].high < candles[k].low) {
-            const fvgBottom = candles[k - 2].high;
-            const fvgTop = candles[k].low;
-            if (fvgTop > demandLow) {
-              fvgs.push({ bottom: fvgBottom, top: fvgTop, idx: k });
-            }
-          }
-        }
-
-        if (fvgs.length > 0) {
-          const chosenGap = fvgs[0];
-
-          let lqLevel = null;
-          for (let k = chosenGap.idx + 1; k < i; k++) {
-            if (candles[k].low > chosenGap.top) {
-              if (lqLevel === null || candles[k].low < lqLevel) {
-                lqLevel = candles[k].low;
-              }
-            }
-          }
-
-          if (lqLevel !== null && chosenGap.top < lqLevel) {
-            pendingSetup = {
-              bosIdx: i,
-              demandLow,
-              legHigh,
-              fib786,
-              fvgBottom: chosenGap.bottom,
-              fvgTop: chosenGap.top,
-              lqLevel,
-              sweptLq: false,
-              reachedDeepDiscount: false,
-              pullbackLow: null,
-              pullbackLowIdx: -1,
-              dojiRepeats: 0
-            };
-          }
-        }
-        lastSwingHigh = null;
+    // 4. รอเกิด Bullish BOS บน M15 (ปิดทะลุ Swing High ล่าสุด) โดยต้องมี DMZ แข็งแกร่งรองรับอยู่ด้านล่าง
+    if (!activeSetup && !openTrade && candidateDmz && lastM15SwingHigh && i > lastM15SwingHigh.idx) {
+      if (c15.close > lastM15SwingHigh.price && candidateDmz.idx <= i && (i - candidateDmz.idx) <= 25) {
+        activeSetup = {
+          bosIdx: i,
+          bosTime: c15.time,
+          bosLevel: lastM15SwingHigh.price,
+          dmzTop: candidateDmz.top,
+          dmzBottom: candidateDmz.bottom,
+          peakHigh: c15.high,
+          peakIdx: i,
+          touchedDmz: false,
+          firstTouchLow: null,
+          chochConfirmed: false,
+          chochLevel: null,
+          retestRejCount: 0,
+          retestLow: null
+        };
+        lastM15SwingHigh = null;
       }
     }
   }
@@ -538,27 +430,28 @@ function runBacktest(candles) {
   }
   const monthly = Object.values(monthlyMap).sort((a, b) => b.month.localeCompare(a.month));
 
-  const compactCandles = candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
+  const compactCandles = m15Candles.map(c => [c.time, c.open, c.high, c.low, c.close]);
 
   return {
     updatedAt: Math.floor(Date.now() / 1000),
     config: {
-      symbol: SYMBOL, interval: INTERVAL, years: YEARS, side: 'BUY',
-      spread: SPREAD, slPlacement: 'BELOW_LATEST_SWING_LOW',
-      slSwingBuffer: SL_SWING_BUFFER, maxRiskPoints: MAX_RISK_POINTS,
-      rrRatio: RR_RATIO, lot: LOT_SIZE,
-      fibDeepLevel: FIB_DEEP_LEVEL, requireHigherLow: true, requireGreenConfirm: true,
-      rsiPeriod: RSI_PERIOD, rsiSlopeUpOnly: true, rsiMinSlope: RSI_MIN_SLOPE, rsiMaxEntry: RSI_MAX_ENTRY,
-      d1MinBodyRatio: D1_MIN_BODY_RATIO, d1ValidHours: D1_SIGNAL_VALID_HOURS,
-      h4MinBodyRatio: H4_MIN_BODY_RATIO, h4ValidHours: H4_SIGNAL_VALID_HOURS,
-      h1MinBodyRatio: H1_MIN_BODY_RATIO, h1ValidHours: H1_SIGNAL_VALID_HOURS,
-      minDojiRepeats: MIN_DOJI_REPEATS, minZoneScore: MIN_ZONE_SCORE,
-      vpMinStrength: VP_MIN_STRENGTH, breakeven: false
+      symbol: SYMBOL,
+      interval: '15m (+M5/M1 LTF)',
+      years: YEARS,
+      side: 'BUY',
+      strategy: 'PURE_PRICE_ACTION_DMZ_BOS_CHOCH',
+      spread: SPREAD,
+      rrRatio: RR_RATIO,
+      lot: LOT_SIZE,
+      maxRiskPoints: MAX_RISK_POINTS,
+      indicators: 'NONE'
     },
-    candleCount: candles.length,
-    startTime: candles[0].time,
-    endTime: candles[candles.length - 1].time,
+    candleCount: m15Candles.length,
+    startTime: m15Candles[0].time,
+    endTime: m15Candles[m15Candles.length - 1].time,
     balance,
+    openTrade,
+    activeSetup,
     stats: { totalTrades, wins, losses, winRate, netProfit, profitFactor, maxDrawdownPct },
     monthly,
     equityCurve,
@@ -569,10 +462,12 @@ function runBacktest(candles) {
 
 (async () => {
   try {
-    const candles = await fetchHistoricalCandles(YEARS);
-    const result = runBacktest(candles);
+    const m5Candles = await fetchHistoricalM5(YEARS);
+    const m15Candles = aggregateM15FromM5(m5Candles);
+    console.log(`รวมแท่ง M15 ได้ทั้งหมด ${m15Candles.length} แท่ง`);
+    const result = runBacktest(m5Candles, m15Candles);
     fs.writeFileSync('backtest_3y.json', JSON.stringify(result));
-    console.log('=== BACKTEST 3 YEARS (TRAINED V1: FIB 0.786 + HL + GREEN CONFIRM + RSI SLOPE UP) COMPLETE ===');
+    console.log('=== BACKTEST 3 YEARS (PURE PRICE ACTION: DMZ + BOS + FAST/CHOCH) COMPLETE ===');
     console.log(`Total Trades: ${result.stats.totalTrades} | Win Rate: ${result.stats.winRate.toFixed(1)}% | Net Profit: $${result.stats.netProfit.toFixed(2)}`);
   } catch (err) {
     console.error('Backtest Error:', err);
