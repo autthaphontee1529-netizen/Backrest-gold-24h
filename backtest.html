@@ -257,6 +257,10 @@
     let currentFilter = 'ALL';
     let currentSessionFilter = 'ALL';
     let liveChartInstance = null;
+    let liveCandleSeries = null;
+    let livePriceLines = [];
+    let liveWs = null;
+    let lastTickPrice = null;
     let modalChartInstance = null;
 
     function fmtTime(sec) {
@@ -302,11 +306,87 @@
       }
     }
 
-    async function loadLiveSection() {
+    function updateLivePriceLines() {
+      if (!liveCandleSeries) return;
+      for (const pl of livePriceLines) {
+        try { liveCandleSeries.removePriceLine(pl); } catch {}
+      }
+      livePriceLines = [];
+
+      if (liveData) {
+        const setup = liveData.activeSetup;
+        const dmz = setup ? { top: setup.dmzTop, bottom: setup.dmzBottom } : liveData.candidateDmz;
+        if (dmz) {
+          livePriceLines.push(liveCandleSeries.createPriceLine({ price: dmz.top, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ TOP' }));
+          livePriceLines.push(liveCandleSeries.createPriceLine({ price: dmz.bottom, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ BOT' }));
+        }
+        if (liveData.openTrade) {
+          const ot = liveData.openTrade;
+          livePriceLines.push(liveCandleSeries.createPriceLine({ price: ot.entry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, title: 'LIVE BUY' }));
+          livePriceLines.push(liveCandleSeries.createPriceLine({ price: ot.tp, color: '#26a69a', lineWidth: 2, lineStyle: 2, title: 'TP (RR 1:2)' }));
+          livePriceLines.push(liveCandleSeries.createPriceLine({ price: ot.sl, color: '#ef5350', lineWidth: 2, lineStyle: 2, title: 'SL' }));
+        }
+      }
+    }
+
+    async function refreshBotStatusOnly() {
       try {
         const res = await fetch('data.json?t=' + Date.now());
-        if (res.ok) liveData = await res.json();
+        if (res.ok) {
+          liveData = await res.json();
+          document.getElementById('liveStatus').textContent = `🤖 สถานะ EA: ${liveData.statusText || 'ทำงานปกติ'}`;
+          document.getElementById('liveUpdated').textContent = `อัปเดตบอท: ${fmtTime(liveData.updatedAt)}`;
+          updateLivePriceLines();
+        }
       } catch {}
+    }
+
+    function connectBinanceWebSocket(endpointIdx = 0) {
+      const wsUrls = [
+        'wss://stream.binance.com:9443/ws/paxgusdt@kline_15m',
+        'wss://data-stream.binance.vision/ws/paxgusdt@kline_15m'
+      ];
+      if (liveWs) {
+        try { liveWs.close(); } catch {}
+      }
+      const url = wsUrls[endpointIdx % wsUrls.length];
+      liveWs = new WebSocket(url);
+
+      liveWs.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (!msg.k || !liveCandleSeries) return;
+          const k = msg.k;
+          const closePrice = parseFloat(k.c);
+          const bar = {
+            time: Math.floor(k.t / 1000) + 7 * 3600,
+            open: parseFloat(k.o),
+            high: parseFloat(k.h),
+            low: parseFloat(k.l),
+            close: closePrice
+          };
+          liveCandleSeries.update(bar);
+
+          const priceEl = document.getElementById('livePrice');
+          priceEl.textContent = `$${fmtNum(closePrice)}`;
+          if (lastTickPrice !== null) {
+            if (closePrice > lastTickPrice) priceEl.style.color = '#26a69a';
+            else if (closePrice < lastTickPrice) priceEl.style.color = '#ef5350';
+          }
+          lastTickPrice = closePrice;
+        } catch {}
+      };
+
+      liveWs.onclose = () => {
+        setTimeout(() => connectBinanceWebSocket(endpointIdx + 1), 3000);
+      };
+      liveWs.onerror = () => {
+        try { liveWs.close(); } catch {}
+      };
+    }
+
+    async function loadLiveSection() {
+      await refreshBotStatusOnly();
 
       const freshCandles = await fetchLiveBinanceM15();
       const candles = freshCandles || (liveData && liveData.recentCandles) || (backtestData && backtestData.candles ? backtestData.candles.slice(-160) : []);
@@ -314,15 +394,14 @@
       if (candles.length) {
         const lastClose = candles[candles.length - 1][4];
         document.getElementById('livePrice').textContent = `$${fmtNum(lastClose)}`;
+        lastTickPrice = lastClose;
       }
-      if (liveData) {
-        document.getElementById('liveStatus').textContent = `🤖 สถานะ EA: ${liveData.statusText || 'ทำงานปกติ'}`;
-        document.getElementById('liveUpdated').textContent = `อัปเดตบอท: ${fmtTime(liveData.updatedAt)}`;
-      } else {
-        document.getElementById('liveStatus').textContent = '🤖 แสดงกราฟสด M15 (รอบอทอัปเดต data.json รอบแรก)';
+      if (!liveData) {
+        document.getElementById('liveStatus').textContent = '🤖 แสดงกราฟสด M15 แบบเรียลไทม์ (รอบอทอัปเดต data.json รอบแรก)';
       }
 
       renderLiveChart(candles);
+      connectBinanceWebSocket(0);
     }
 
     function renderLiveChart(candles) {
@@ -341,30 +420,16 @@
         rightPriceScale: { borderColor: '#30363d' }
       });
 
-      const series = liveChartInstance.addCandlestickSeries({
+      liveCandleSeries = liveChartInstance.addCandlestickSeries({
         upColor: '#26a69a', downColor: '#ef5350',
         borderVisible: false, wickUpColor: '#26a69a', wickDownColor: '#ef5350'
       });
 
-      series.setData(candles.map(c => ({
+      liveCandleSeries.setData(candles.map(c => ({
         time: c[0] + 7 * 3600, open: c[1], high: c[2], low: c[3], close: c[4]
       })));
 
-      if (liveData) {
-        const setup = liveData.activeSetup;
-        const dmz = setup ? { top: setup.dmzTop, bottom: setup.dmzBottom } : liveData.candidateDmz;
-        if (dmz) {
-          series.createPriceLine({ price: dmz.top, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ TOP' });
-          series.createPriceLine({ price: dmz.bottom, color: '#3fb950', lineWidth: 1, lineStyle: 2, title: 'DMZ BOT' });
-        }
-        if (liveData.openTrade) {
-          const ot = liveData.openTrade;
-          series.createPriceLine({ price: ot.entry, color: '#58a6ff', lineWidth: 2, lineStyle: 0, title: 'LIVE BUY' });
-          series.createPriceLine({ price: ot.tp, color: '#26a69a', lineWidth: 2, lineStyle: 2, title: 'TP (RR 1:2)' });
-          series.createPriceLine({ price: ot.sl, color: '#ef5350', lineWidth: 2, lineStyle: 2, title: 'SL' });
-        }
-      }
-
+      updateLivePriceLines();
       liveChartInstance.timeScale().fitContent();
     }
 
@@ -493,7 +558,7 @@
       }
 
       await loadLiveSection();
-      setInterval(loadLiveSection, 60000);
+      setInterval(refreshBotStatusOnly, 60000);
     }
 
     function renderHeaderAndStats() {
