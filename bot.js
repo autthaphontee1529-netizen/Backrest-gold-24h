@@ -1,9 +1,7 @@
 const fs = require('fs');
 
-// ================= CONFIG (LIVE BOT - SINGLE SETUP: STRONG DMZ + SIDEWAYS SPZ | BUY ONLY | SL BELOW SWING | RR 1:2) =================
+// ================= CONFIG (LIVE BOT - STRICT DMZ #1,#2,#3 | BELOW LQ | REACTION ENTRY | M5 HL SL | BUY ONLY | RR 1:2) =================
 const SYMBOL = 'PAXGUSDT';
-const INTERVAL = '15m';
-const LIMIT = 1000;
 const SPREAD = 0.40;
 const SL_BUFFER = 0.20;
 const MIN_RISK_POINTS = 0.50;
@@ -11,15 +9,16 @@ const RR_RATIO = 2.0;
 const LOT_SIZE = 0.01;
 const INITIAL_BALANCE = 1000;
 
-const SPZ_MIN_BARS = 6;
-const SPZ_MAX_BARS = 20;
-const SPZ_MAX_HEIGHT_MULT = 4.5;
-const BREAKOUT_BODY_RATIO = 0.60;
-const BREAKOUT_RANGE_MULT = 1.35;
-const MIN_RALLY_MULT = 1.5;
+const BASE_MAX_RANGE_MULT = 0.90;
+const BASE_MAX_WICK_MULT = 0.45;
+const BASE_PINBAR_WICK_RATIO = 0.55;
+const GREEN_MIN_BODY_RATIO = 0.65;
+const GREEN_MAX_UPPER_WICK = 0.25;
+const GREEN_MIN_RANGE_MULT = 1.20;
+
 const MAX_ZONE_AGE_BARS = 140;
-const REJ_MIN_LOWER_WICK = 0.35;
-// ====================================================================================================================================
+const REJ_MIN_LOWER_WICK = 0.30;
+// =====================================================================================================================================
 
 const ENDPOINTS = [
   'https://api.binance.com/api/v3/klines',
@@ -28,11 +27,11 @@ const ENDPOINTS = [
   'https://api2.binance.com/api/v3/klines'
 ];
 
-async function fetchCandles() {
+async function fetchKlines(interval, limit = 1000) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const base = ENDPOINTS[attempt % ENDPOINTS.length];
-    const url = `${base}?symbol=${SYMBOL}&interval=${INTERVAL}&limit=${LIMIT}`;
+    const url = `${base}?symbol=${SYMBOL}&interval=${interval}&limit=${limit}`;
     try {
       const res = await fetch(url, {
         headers: {
@@ -68,124 +67,158 @@ function getAvgRange(candles, endIdx, lookback = 20) {
   return count > 0 ? sum / count : 1;
 }
 
-function detectSidewaysDmzBreakout(candles, idx) {
-  if (idx < SPZ_MAX_BARS + 5) return null;
+function isCleanTightBase(c, avgRange) {
+  const range = c.high - c.low;
+  if (range <= 0) return false;
+  const upperWick = c.high - Math.max(c.open, c.close);
+  const lowerWick = Math.min(c.open, c.close) - c.low;
+  if (range > avgRange * BASE_MAX_RANGE_MULT) return false;
+  if (upperWick > avgRange * BASE_MAX_WICK_MULT) return false;
+  if (lowerWick > avgRange * BASE_MAX_WICK_MULT) return false;
+  if ((lowerWick / range) > BASE_PINBAR_WICK_RATIO) return false;
+  if ((upperWick / range) > BASE_PINBAR_WICK_RATIO) return false;
+  return true;
+}
+
+function isTightDoji(c, avgRange) {
+  if (!isCleanTightBase(c, avgRange)) return false;
+  return (Math.abs(c.close - c.open) / (c.high - c.low)) <= 0.35;
+}
+
+function isSmallCompactRed(c, avgRange) {
+  return isCleanTightBase(c, avgRange) && c.close < c.open;
+}
+
+function detectStrictDmz123(candles, idx) {
+  if (idx < 25) return null;
   const c = candles[idx];
   const range = c.high - c.low;
   if (range <= 0 || c.close <= c.open) return null;
 
-  const bodyRatio = (c.close - c.open) / range;
   const avgRange = getAvgRange(candles, idx - 1, 20);
-  if (bodyRatio < BREAKOUT_BODY_RATIO || range < avgRange * BREAKOUT_RANGE_MULT) return null;
+  const bodyRatio = (c.close - c.open) / range;
+  const upperWickRatio = (c.high - c.close) / range;
 
-  for (let len = SPZ_MIN_BARS; len <= SPZ_MAX_BARS; len++) {
-    const start = idx - len;
-    let boxHigh = -Infinity, boxLow = Infinity;
-    for (let k = start; k < idx; k++) {
-      if (candles[k].high > boxHigh) boxHigh = candles[k].high;
-      if (candles[k].low < boxLow) boxLow = candles[k].low;
-    }
+  if (bodyRatio < GREEN_MIN_BODY_RATIO) return null;
+  if (upperWickRatio > GREEN_MAX_UPPER_WICK) return null;
+  if (range < avgRange * GREEN_MIN_RANGE_MULT) return null;
 
-    const boxHeight = boxHigh - boxLow;
-    if (boxHeight <= 0 || boxHeight > avgRange * SPZ_MAX_HEIGHT_MULT) continue;
+  const p1 = candles[idx - 1];
+  const p2 = candles[idx - 2];
+  const p3 = candles[idx - 3];
 
-    const mid = (boxHigh + boxLow) / 2;
-    let upperTouches = 0, lowerTouches = 0, greens = 0, reds = 0;
-    for (let k = start; k < idx; k++) {
-      if (candles[k].high >= mid + boxHeight * 0.20) upperTouches++;
-      if (candles[k].low <= mid - boxHeight * 0.20) lowerTouches++;
-      if (candles[k].close > candles[k].open) greens++;
-      else if (candles[k].close < candles[k].open) reds++;
-    }
-
-    const isRealSideways = upperTouches >= 2 && lowerTouches >= 2 && greens >= 2 && reds >= 2;
-    const brokeOutCleanly = c.close > boxHigh && c.open <= boxHigh + avgRange * 0.3;
-
-    if (isRealSideways && brokeOutCleanly) {
-      return {
-        breakoutIdx: idx,
-        startTime: candles[start].time,
-        dmzTop: boxHigh,
-        dmzBottom: boxLow,
-        boxHeight,
-        rallyConfirmed: (c.high - boxHigh) >= (boxHeight * MIN_RALLY_MULT),
-        peakHigh: c.high
-      };
-    }
+  if (isTightDoji(p1, avgRange) && isTightDoji(p2, avgRange)) {
+    const baseBars = isTightDoji(p3, avgRange) ? [p3, p2, p1] : [p2, p1];
+    const dmzTop = Math.max(...baseBars.map(b => b.high));
+    const dmzBottom = Math.min(...baseBars.map(b => b.low));
+    if (c.close > dmzTop) return { idx, time: p1.time, pattern: 'DMZ #2', dmzTop, dmzBottom, peakHigh: c.high, lqLevel: null, sweptLq: false };
+  }
+  if (isTightDoji(p1, avgRange) && range >= avgRange * 1.30 && bodyRatio >= 0.70) {
+    const dmzTop = p1.high;
+    const dmzBottom = Math.min(p1.low, c.low);
+    if (c.close > dmzTop) return { idx, time: p1.time, pattern: 'DMZ #1', dmzTop, dmzBottom, peakHigh: c.high, lqLevel: null, sweptLq: false };
+  }
+  if (isSmallCompactRed(p1, avgRange) && c.close > p1.open && c.open <= p1.close + avgRange * 0.15) {
+    const dmzTop = p1.high;
+    const dmzBottom = Math.min(p1.low, c.low);
+    return { idx, time: p1.time, pattern: 'DMZ #3', dmzTop, dmzBottom, peakHigh: c.high, lqLevel: null, sweptLq: false };
   }
   return null;
 }
 
-function isZoneEntryCandle(c, dmzBottom) {
-  if (c.close <= dmzBottom) return false;
+function checkM5HigherLow(m5Slice) {
+  if (!m5Slice.length) return { hasHigherLow: false, touchSwingLow: null };
+  let firstLow = Infinity, firstIdx = 0;
+  for (let i = 0; i < m5Slice.length; i++) {
+    if (m5Slice[i].low < firstLow) { firstLow = m5Slice[i].low; firstIdx = i; }
+  }
+  let hasHigherLow = false;
+  for (let i = firstIdx + 1; i < m5Slice.length; i++) {
+    if (m5Slice[i].low > firstLow && m5Slice[i].close > m5Slice[i].open) { hasHigherLow = true; break; }
+  }
+  return { hasHigherLow, touchSwingLow: firstLow };
+}
+
+function hasBullishReaction(c, dmzBottom, m5HasHigherLow) {
+  if (c.close < dmzBottom) return false;
   const range = c.high - c.low;
   if (range <= 0) return false;
   const lowerWick = Math.min(c.open, c.close) - c.low;
-  return (lowerWick / range) >= REJ_MIN_LOWER_WICK || c.close > c.open;
+  return (lowerWick / range) >= REJ_MIN_LOWER_WICK || c.close > c.open || m5HasHigherLow;
 }
 
-function simulateLive(candles) {
+function simulateLive(m15Candles, m5Candles) {
   let balance = INITIAL_BALANCE;
   let peakBalance = INITIAL_BALANCE;
   let maxDrawdownPct = 0;
 
   const trades = [];
-  const equityCurve = [{ time: candles[0].time, value: balance }];
-  let activeZone = null;
+  const equityCurve = [{ time: m15Candles[0].time, value: balance }];
+  let activeDmz = null;
   let openTrade = null;
 
-  for (let i = SPZ_MAX_BARS + 5; i < candles.length; i++) {
-    const c = candles[i];
+  for (let i = 25; i < m15Candles.length; i++) {
+    const c15 = m15Candles[i];
+    const c15End = c15.time + 15 * 60;
+    const avgRange = getAvgRange(m15Candles, i - 1, 20);
+    const m5Slice = m5Candles.filter(b => b.time >= c15.time && b.time < c15End);
 
     if (openTrade) {
-      let exitPrice = null, exitReason = null;
-      if (c.low <= openTrade.sl) { exitPrice = openTrade.sl; exitReason = 'SL'; }
-      else if (c.high >= openTrade.tp) { exitPrice = openTrade.tp; exitReason = 'TP'; }
-
-      if (exitReason) {
-        const isWin = exitReason === 'TP';
-        const priceDiff = exitPrice - openTrade.entry;
-        const pnl = priceDiff * (LOT_SIZE * 100);
-        balance += pnl;
-        if (balance > peakBalance) peakBalance = balance;
-        const dd = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
-        if (dd > maxDrawdownPct) maxDrawdownPct = dd;
-
-        trades.push({ ...openTrade, exit: exitPrice, exitTime: c.time, exitReason, result: isWin ? 'WIN' : 'LOSS', pnl, priceDiff });
-        equityCurve.push({ time: c.time, value: balance });
-        openTrade = null;
-      }
-      continue;
-    }
-
-    if (activeZone) {
-      if (c.high > activeZone.peakHigh) {
-        activeZone.peakHigh = c.high;
-        if ((activeZone.peakHigh - activeZone.dmzTop) >= (activeZone.boxHeight * MIN_RALLY_MULT)) {
-          activeZone.rallyConfirmed = true;
+      const checkBars = m5Slice.length ? m5Slice : [c15];
+      for (const bar of checkBars) {
+        if (bar.time <= openTrade.entryTime) continue;
+        let exitPrice = null, exitReason = null;
+        if (bar.low <= openTrade.sl) { exitPrice = openTrade.sl; exitReason = 'SL'; }
+        else if (bar.high >= openTrade.tp) { exitPrice = openTrade.tp; exitReason = 'TP'; }
+        if (exitReason) {
+          const isWin = exitReason === 'TP';
+          const priceDiff = exitPrice - openTrade.entry;
+          const pnl = priceDiff * (LOT_SIZE * 100);
+          balance += pnl;
+          if (balance > peakBalance) peakBalance = balance;
+          const dd = peakBalance > 0 ? ((peakBalance - balance) / peakBalance) * 100 : 0;
+          if (dd > maxDrawdownPct) maxDrawdownPct = dd;
+          trades.push({ ...openTrade, exit: exitPrice, exitTime: bar.time, exitReason, result: isWin ? 'WIN' : 'LOSS', pnl, priceDiff });
+          equityCurve.push({ time: bar.time, value: balance });
+          openTrade = null;
+          break;
         }
       }
+      if (openTrade) continue;
+    }
 
-      if ((i - activeZone.breakoutIdx) > MAX_ZONE_AGE_BARS || c.close < activeZone.dmzBottom) {
-        activeZone = null;
-      } else if (activeZone.rallyConfirmed && i > activeZone.breakoutIdx + 2) {
-        if (c.low <= activeZone.dmzTop && c.low >= activeZone.dmzBottom - SL_BUFFER) {
-          if (isZoneEntryCandle(c, activeZone.dmzBottom)) {
-            const entry = c.close + SPREAD;
-            const rawSwingLow = Math.min(activeZone.dmzBottom, c.low);
-            let sl = rawSwingLow - SL_BUFFER;
+    if (activeDmz) {
+      if ((i - activeDmz.idx) > MAX_ZONE_AGE_BARS || c15.close < activeDmz.dmzBottom - SL_BUFFER) {
+        activeDmz = null;
+      } else {
+        if (c15.high > activeDmz.peakHigh) activeDmz.peakHigh = c15.high;
+        if (i >= activeDmz.idx + 3) {
+          const prev = m15Candles[i - 1];
+          const prev2 = m15Candles[i - 2];
+          if (prev.low > activeDmz.dmzTop + avgRange * 0.25 && prev.low <= prev2.low && prev.low <= c15.low) {
+            if (activeDmz.lqLevel === null || prev.low < activeDmz.lqLevel) activeDmz.lqLevel = prev.low;
+          }
+        }
+        if (activeDmz.lqLevel !== null && c15.low < activeDmz.lqLevel) activeDmz.sweptLq = true;
+
+        if (activeDmz.sweptLq && c15.low <= activeDmz.dmzTop && c15.low >= activeDmz.dmzBottom - SL_BUFFER) {
+          const m5Info = checkM5HigherLow(m5Slice);
+          if (hasBullishReaction(c15, activeDmz.dmzBottom, m5Info.hasHigherLow)) {
+            const entry = c15.close + SPREAD;
+            const rawSlLevel = (m5Info.hasHigherLow && m5Info.touchSwingLow !== null) ? m5Info.touchSwingLow : activeDmz.dmzBottom;
+            let sl = rawSlLevel - SL_BUFFER;
             if (entry - sl < MIN_RISK_POINTS) sl = entry - MIN_RISK_POINTS;
-
             const riskPoints = entry - sl;
             const tp = entry + (riskPoints * RR_RATIO);
 
             openTrade = {
               side: 'BUY', lot: LOT_SIZE, entry, sl, tp,
               riskPoints: Number(riskPoints.toFixed(2)), rr: RR_RATIO,
-              entryType: 'DMZ_SPZ_SIDEWAYS', bestZone: 'DMZ + SPZ',
-              entryTime: c.time, dmzTop: activeZone.dmzTop, dmzBottom: activeZone.dmzBottom
+              entryType: 'DMZ_BELOW_LQ',
+              bestZone: `${activeDmz.pattern} < LQ ${m5Info.hasHigherLow ? '(SL ใต้สวิง M5)' : '(SL ใต้ DMZ)'}`,
+              entryTime: c15.time, dmzTop: activeDmz.dmzTop, dmzBottom: activeDmz.dmzBottom, lqLevel: activeDmz.lqLevel
             };
-            activeZone = null;
+            activeDmz = null;
             continue;
           }
         }
@@ -193,8 +226,8 @@ function simulateLive(candles) {
     }
 
     if (!openTrade) {
-      const newZone = detectSidewaysDmzBreakout(candles, i);
-      if (newZone) activeZone = newZone;
+      const newDmz = detectStrictDmz123(m15Candles, i);
+      if (newDmz) activeDmz = newDmz;
     }
   }
 
@@ -206,26 +239,30 @@ function simulateLive(candles) {
   const grossProfit = trades.filter(t => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
   const grossLoss = Math.abs(trades.filter(t => t.pnl < 0).reduce((s, t) => s + t.pnl, 0));
 
-  let statusText = 'กำลังสแกนหากรอบไซด์เวย์ SPZ + DMZ ที่เบรกพุ่งขึ้นแรงๆ (ท่าเดียว)';
+  let statusText = 'กำลังสแกนหา DMZ ตามรูป #1-#3 (ไม่บังคับไซด์เวย์ | ตัดไส้ยาว #4,#5)';
   if (openTrade) {
-    statusText = `กำลังถือ BUY (DMZ+SPZ) @ ${openTrade.entry.toFixed(2)} | SL: ${openTrade.sl.toFixed(2)} | TP: ${openTrade.tp.toFixed(2)}`;
-  } else if (activeZone) {
-    statusText = activeZone.rallyConfirmed
-      ? `พบ DMZ+SPZ แข็งแกร่ง (${activeZone.dmzBottom.toFixed(2)} - ${activeZone.dmzTop.toFixed(2)}) รอกราฟย่อลงมาแตะโซนเพื่อเข้า BUY`
-      : `เบรกกรอบ SPZ แล้ว (${activeZone.dmzBottom.toFixed(2)} - ${activeZone.dmzTop.toFixed(2)}) รอราคาพุ่งยืนยันระยะ`;
+    statusText = `กำลังถือ BUY (${openTrade.bestZone}) @ ${openTrade.entry.toFixed(2)} | SL: ${openTrade.sl.toFixed(2)} | TP: ${openTrade.tp.toFixed(2)}`;
+  } else if (activeDmz) {
+    if (activeDmz.lqLevel === null) {
+      statusText = `พบ ${activeDmz.pattern} (${activeDmz.dmzBottom.toFixed(2)}-${activeDmz.dmzTop.toFixed(2)}) กำลังรอสร้าง LQ เหนือโซน`;
+    } else if (!activeDmz.sweptLq) {
+      statusText = `พบ ${activeDmz.pattern} ต่ำกว่า LQ (${activeDmz.lqLevel.toFixed(2)}) รอกราฟกวาด LQ ลงมาแตะโซน`;
+    } else {
+      statusText = `กวาด LQ แล้ว! รอปฏิกิริยาแรงซื้อที่ ${activeDmz.pattern} (${activeDmz.dmzBottom.toFixed(2)}-${activeDmz.dmzTop.toFixed(2)})`;
+    }
   }
 
-  const recentCandles = candles.slice(-180).map(c => [c.time, c.open, c.high, c.low, c.close]);
+  const recentCandles = m15Candles.slice(-180).map(c => [c.time, c.open, c.high, c.low, c.close]);
 
   return {
     updatedAt: Math.floor(Date.now() / 1000),
     symbol: SYMBOL,
-    lastPrice: candles[candles.length - 1].close,
+    lastPrice: m15Candles[m15Candles.length - 1].close,
     statusText,
     balance,
     openTrade,
-    activeSetup: activeZone,
-    candidateDmz: activeZone ? { top: activeZone.dmzTop, bottom: activeZone.dmzBottom } : null,
+    activeSetup: activeDmz,
+    candidateDmz: activeDmz ? { top: activeDmz.dmzTop, bottom: activeDmz.dmzBottom } : null,
     recentCandles,
     stats: {
       totalTrades, wins, losses, winRate, netProfit,
@@ -238,8 +275,11 @@ function simulateLive(candles) {
 }
 
 (async () => {
-  const candles = await fetchCandles();
-  const data = simulateLive(candles);
+  const [m15, m5] = await Promise.all([
+    fetchKlines('15m', 600),
+    fetchKlines('5m', 1000)
+  ]);
+  const data = simulateLive(m15, m5);
   fs.writeFileSync('data.json', JSON.stringify(data, null, 2));
-  console.log(`Updated live data.json (DMZ+SPZ Single Setup) | Price: $${data.lastPrice} | Status: ${data.statusText}`);
+  console.log(`Updated live data.json (Strict DMZ #1-#3 < LQ) | Price: $${data.lastPrice} | Status: ${data.statusText}`);
 })();
